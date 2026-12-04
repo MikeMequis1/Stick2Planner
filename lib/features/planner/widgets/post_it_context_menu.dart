@@ -132,7 +132,11 @@ Future<void> _delete(
   PlannerController planner,
   PostIt postIt,
 ) async {
-  final messenger = ScaffoldMessenger.of(context);
+  await deletePostItWithConfirmation(context, planner, postIt);
+}
+
+/// Confirmação compartilhada pela exclusão por menu, mouse e teclado.
+Future<bool> confirmPostItDeletion(BuildContext context) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
@@ -151,10 +155,20 @@ Future<void> _delete(
       ],
     ),
   );
-  if (confirmed != true || !context.mounted) return;
+  return confirmed == true;
+}
+
+/// Exclui com confirmação, snackbar e desfazer, reutilizando o fluxo do menu.
+Future<bool> deletePostItWithConfirmation(
+  BuildContext context,
+  PlannerController planner,
+  PostIt postIt,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  if (!await confirmPostItDeletion(context) || !context.mounted) return false;
   try {
     await planner.deletePostIt(postIt);
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
     messenger.showSnackBar(
       SnackBar(
         content: Text(AppStrings.deletedMessage),
@@ -170,9 +184,11 @@ Future<void> _delete(
         ),
       ),
     );
+    return true;
   } on Object {
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
     messenger.showSnackBar(SnackBar(content: Text(AppStrings.errorDelete)));
+    return false;
   }
 }
 

@@ -64,11 +64,28 @@ final class SyncOutboxRecorder {
     deletedAt ?? routine.updatedAt,
   );
 
-  Future<void> recordRoutineExecution(RoutineExecution execution) => _record(
+  Future<void> recordRoutineExecution(
+    RoutineExecution execution, {
+    DateTime? at,
+  }) => _record(
     syncEntityRoutineExecution,
     execution.id,
     routineExecutionPayload(execution),
-    execution.executedAt,
+    at ?? execution.executedAt,
+  );
+
+  /// Tombstone local de uma execução removida.
+  ///
+  /// A linha da outbox é preservada até o ack do servidor; o payload mantém os
+  /// campos necessários para a exclusão idempotente e para impedir recriação.
+  Future<void> recordRoutineExecutionDeletion(
+    RoutineExecution execution, {
+    required DateTime deletedAt,
+  }) => _record(
+    syncEntityRoutineExecution,
+    execution.id,
+    routineExecutionPayload(execution, deletedAt: deletedAt),
+    deletedAt,
   );
 
   /// Enfileira rotinas locais que ainda não têm outbox nem estado de sync.

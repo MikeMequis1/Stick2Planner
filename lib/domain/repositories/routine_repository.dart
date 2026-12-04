@@ -8,7 +8,11 @@ abstract interface class RoutineRepository {
   /// Salva a rotina e suas atividades; itens removidos são apagados.
   Future<void> save(Routine routine);
 
-  Future<void> delete(String id);
+  /// Exclui a rotina e suas atividades.
+  ///
+  /// Com [keepHistory], os registros de execução permanecem com snapshots de
+  /// nome/atividade; caso contrário, são apagados junto com a rotina.
+  Future<void> delete(String id, {bool keepHistory = true});
 
   Future<void> setCompletion({
     required String routineItemId,

@@ -85,7 +85,7 @@ flutter test --plain-name "dois dispositivos convergem"
 dart format lib test
 ```
 
-`flutter test` currently runs the full suite (381 tests in this working tree,
+`flutter test` currently runs the full suite (438 tests in this working tree,
 including the active-day highlight, tap-window and tag-color regressions).
 The two-device sync suite opens multiple `AppDatabase` instances in the same
 process and may print Drift's multi-instance warning. It is expected there; a
@@ -119,7 +119,7 @@ A schema change is a cross-cutting change:
 8. Run `flutter analyze` and `flutter test`.
 
 Migrations must not reset the database or drop user content. The current
-migration path covers v1 → v13, including legacy note conversion, tag tone
+migration path covers v1 → v14, including legacy note conversion, tag tone
 rewrites, routine tables and the routine-execution backfill.
 
 ## 7. Tests
@@ -162,8 +162,8 @@ configure a real keystore before distributing outside GitHub Releases.
 
 Versioning lives in two places and must stay synchronized:
 
-- `pubspec.yaml` → `version: 0.10.5+23`
-- `lib/core/app_info.dart` → `appVersionString = '0.10.5+23'`
+- `pubspec.yaml` → `version: 0.11.0+24`
+- `lib/core/app_info.dart` → `appVersionString = '0.11.0+24'`
 
 ### Windows
 

@@ -58,7 +58,7 @@ Release mais recente: **[GitHub Releases](https://github.com/MikeMequis1/Stick2P
 ## Stack
 
 - Flutter/Dart com interface adaptativa em Material 3.
-- Drift + SQLite, esquema v13, migrações desde a v1.
+- Drift + SQLite, esquema v14, migrações desde a v1.
 - Servidor de sincronização opcional em Dart/shelf + SQLite:
   [MikeMequis1/stick2server](https://github.com/MikeMequis1/stick2server).
 - Tokens de dispositivo guardados com `flutter_secure_storage`.

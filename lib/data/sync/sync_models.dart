@@ -262,10 +262,17 @@ final class RemoteSyncSnapshot {
 
 /// Resultado de uma substituição de conjunto no servidor.
 final class SyncReplaceResult {
-  const SyncReplaceResult({required this.revs, required this.cursor});
+  const SyncReplaceResult({
+    required this.revs,
+    required this.cursor,
+    this.deletions = const [],
+  });
 
   final Map<String, int> revs;
   final int cursor;
+
+  /// Execuções cuja exclusão remota é terminal e deve ser reaplicada localmente.
+  final List<SyncSnapshotEntity> deletions;
 
   factory SyncReplaceResult.fromJson(Map<String, Object?> json) {
     final raw = json['entities'];
@@ -280,6 +287,19 @@ final class SyncReplaceResult {
     return SyncReplaceResult(
       revs: revs,
       cursor: _int(json['cursor'], 'replace.cursor'),
+      deletions: [
+        if (json['deletions'] is List)
+          for (final item in json['deletions'] as List)
+            if (item is Map)
+              SyncSnapshotEntity(
+                entity: item['entity'] as String? ?? '',
+                entityId: item['entityId'] as String? ?? '',
+                rev: _asInt(item['rev']),
+                updatedAt: DateTime.now().toUtc(),
+                deleted: true,
+                payload: const {},
+              ),
+      ],
     );
   }
 }

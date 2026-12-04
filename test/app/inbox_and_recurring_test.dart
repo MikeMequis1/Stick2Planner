@@ -97,9 +97,7 @@ void main() {
     expect(find.byKey(const Key('inbox-postit-cancelled')), findsOneWidget);
     expect(find.byKey(const Key('inbox-postit-done')), findsNothing);
 
-    await tester.tap(
-      find.widgetWithText(ChoiceChip, AppStrings.undated),
-    );
+    await tester.tap(find.widgetWithText(ChoiceChip, AppStrings.undated));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('inbox-postit-undated')), findsOneWidget);
     expect(find.byKey(const Key('inbox-postit-active')), findsNothing);
@@ -109,10 +107,7 @@ void main() {
     await pumpPlanner(tester, postIts: seedAll());
     await openInbox(tester);
 
-    await tester.enterText(
-      find.byKey(const Key('inbox-search')),
-      'encontrar',
-    );
+    await tester.enterText(find.byKey(const Key('inbox-search')), 'encontrar');
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('inbox-postit-undated')), findsOneWidget);
@@ -155,7 +150,8 @@ void main() {
     expect(find.byKey(const Key('inbox-postit-active')), findsOneWidget);
   });
 
-  testWidgets('conclui pelo detalhe da agenda', (tester) async {    final dependencies = await pumpPlanner(
+  testWidgets('conclui pelo detalhe da agenda', (tester) async {
+    final dependencies = await pumpPlanner(
       tester,
       postIts: [
         buildPostIt(
@@ -172,10 +168,7 @@ void main() {
     await tester.tap(find.byKey(const Key('details-complete')));
     await tester.pumpAndSettle();
 
-    expect(
-      dependencies.planner.postIts.single.status,
-      PostItStatus.done,
-    );
+    expect(dependencies.planner.postIts.single.status, PostItStatus.done);
   });
 
   testWidgets('desfaz exclusão pelo snackbar', (tester) async {
@@ -229,15 +222,113 @@ void main() {
     expect(find.byIcon(Icons.schedule), findsOneWidget);
   });
 
+  testWidgets('caixinha usa o estado de cada ocorrência recorrente', (
+    tester,
+  ) async {
+    final dependencies = await pumpPlanner(
+      tester,
+      postIts: [
+        buildPostIt(
+          id: 'series',
+          title: 'Revisar',
+          startDate: DateOnly(2026, 11, 2),
+          recurrence: EventRecurrence.daily,
+          recurrenceEndDate: DateOnly(2026, 11, 6),
+          occurrenceStatuses: {DateOnly(2026, 11, 3): PostItStatus.done},
+        ),
+        buildPostIt(
+          id: 'task',
+          title: 'Tarefa comum',
+          startDate: DateOnly(2026, 11, 3),
+        ),
+        buildPostIt(
+          id: 'feat',
+          title: 'Conquista',
+          type: PostItType.event,
+          isHighlight: true,
+          startDate: DateOnly(2026, 11, 3),
+        ),
+      ],
+    );
+    await openInbox(tester);
+
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-03')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-04')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('inbox-postit-series')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('inbox-menu-series-2026-11-04')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.statusDoneAction));
+    await tester.pumpAndSettle();
+
+    final master = dependencies.planner.postItById('series')!;
+    expect(master.occurrenceStatuses[DateOnly(2026, 11, 4)], PostItStatus.done);
+    expect(
+      master.occurrenceStatuses.containsKey(DateOnly(2026, 11, 5)),
+      isFalse,
+    );
+    expect(
+      dependencies.planner.postItsOn(DateOnly(2026, 11, 5)).single.status,
+      PostItStatus.active,
+    );
+
+    await tester.tap(find.text(AppStrings.done));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-03')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-04')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('inbox-postit-task')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('inbox-filter-clear')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('inbox-filter-recurring')));
+    await tester.pumpAndSettle();
+    expect(find.text('Revisar'), findsWidgets);
+    expect(find.byKey(const Key('inbox-postit-task')), findsNothing);
+    expect(find.byKey(const Key('inbox-postit-feat')), findsNothing);
+
+    await tester.tap(find.text(AppStrings.done));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-03')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-04')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('inbox-postit-series-2026-11-05')),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const Key('inbox-filter-clear')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('inbox-filter-highlights')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('inbox-postit-feat')), findsOneWidget);
+    expect(find.byKey(const Key('inbox-postit-task')), findsNothing);
+    expect(find.text('Revisar'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('cria TO-DO recorrente sem data pela agenda', (tester) async {
     final dependencies = await pumpPlanner(tester);
 
     await tester.tap(find.byKey(const Key('add-post-it')));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('editor-title')),
-      'Beber água',
-    );
+    await tester.enterText(find.byKey(const Key('editor-title')), 'Beber água');
     await tester.tap(find.text(AppStrings.recurringShort));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('editor-save')));
@@ -247,9 +338,6 @@ void main() {
     expect(recurring.type, PostItType.recurringTodo);
     expect(recurring.startDate, DateOnly(2026, 11, 3));
     expect(dependencies.planner.isPostponed(recurring), isFalse);
-    expect(
-      find.byKey(Key('post-it-${recurring.id}')),
-      findsOneWidget,
-    );
+    expect(find.byKey(Key('post-it-${recurring.id}')), findsOneWidget);
   });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/app_strings.dart';
@@ -10,19 +11,23 @@ import '../../domain/calendar/agenda_view_mode.dart';
 import '../../domain/calendar/calendar_period.dart';
 import '../../domain/calendar/event_recurrence.dart';
 import '../../domain/entities/post_it.dart';
+import '../shared/keyboard_navigation.dart';
 import 'widgets/calendar_grid.dart';
 import 'widgets/calendar_labels.dart';
 import 'widgets/calendar_toolbar.dart';
 import 'widgets/day_details_sheet.dart';
 import 'widgets/hidden_events_sheet.dart';
 import 'widgets/month_year_picker.dart';
+import 'widgets/post_it_context_menu.dart';
 import 'widgets/post_it_editor_sheet.dart';
 import 'widgets/post_it_drag_data.dart';
 import 'widgets/post_it_navigation.dart';
 
 /// Agenda visual por período, com post-its e eventos multi-dia contínuos.
 class AgendaPage extends StatefulWidget {
-  const AgendaPage({super.key});
+  const AgendaPage({super.key, required this.focusNode});
+
+  final FocusNode focusNode;
 
   @override
   State<AgendaPage> createState() => _AgendaPageState();
@@ -46,10 +51,9 @@ class _AgendaPageState extends State<AgendaPage>
   CalendarPeriod? _nextPeriod;
   List<PostIt> _previousPostIts = const [];
   List<PostIt> _nextPostIts = const [];
+  String? _keyboardPostItId;
+  final GlobalKey _gridKey = GlobalKey();
 
-  /// Início da janela de 4 dias. Mantém a grade estável ao selecionar um dia
-  /// dentro dela em vez de recomeçar na data tocada.
-  DateOnly? _fourDayStart;
   AgendaViewMode? _anchoredMode;
 
   @override
@@ -132,6 +136,7 @@ class _AgendaPageState extends State<AgendaPage>
 
     final mode = planner.modeFor(orientation);
     final period = _periodFor(planner, mode);
+    final dayItems = planner.postItsOn(planner.selectedDate);
     final visiblePostIts = expandEventOccurrences(
       planner.postIts,
       from: period.start,
@@ -142,260 +147,287 @@ class _AgendaPageState extends State<AgendaPage>
     final compactWidth = size.width < 600;
     final shortHeight = size.height < 520;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        shortHeight ? 8 : 16,
-        shortHeight ? 4 : 8,
-        shortHeight ? 8 : 16,
-        shortHeight ? 12 : (compactWidth ? 12 : 72),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          CalendarToolbar(
-            periodLabel: calendarPeriodLabel(period),
-            mode: mode,
-            canDecreaseMode: planner.canDecreaseMode(orientation),
-            canIncreaseMode: planner.canIncreaseMode(orientation),
-            onPreviousPeriod: () => _changePeriod(planner, mode, -1),
-            onNextPeriod: () => _changePeriod(planner, mode, 1),
-            onPeriodLabelTap: () => _pickMonthYear(planner),
-            onToday: () => _turnPage(1, planner.goToToday),
-            onDecreaseMode: () => _turnPage(
-              -1,
-              () => planner.cycleMode(-1, orientation),
-              morph: true,
-            ),
-            onIncreaseMode: () => _turnPage(
-              1,
-              () => planner.cycleMode(1, orientation),
-              morph: true,
-            ),
-          ),
-          if (planner.error != null) ...[
-            const SizedBox(height: 8),
-            Card(
-              color: theme.colorScheme.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  AppStrings.loadError,
-                  style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                ),
+    return Focus(
+      focusNode: widget.focusNode,
+      onKeyEvent: (_, event) =>
+          _handleKey(context, event, planner, mode, dayItems),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          shortHeight ? 8 : 16,
+          shortHeight ? 4 : 8,
+          shortHeight ? 8 : 16,
+          shortHeight ? 12 : (compactWidth ? 12 : 72),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CalendarToolbar(
+              periodLabel: calendarPeriodLabel(period),
+              mode: mode,
+              canDecreaseMode: planner.canDecreaseMode(orientation),
+              canIncreaseMode: planner.canIncreaseMode(orientation),
+              onPreviousPeriod: () => _changePeriod(planner, mode, -1),
+              onNextPeriod: () => _changePeriod(planner, mode, 1),
+              onPeriodLabelTap: () => _pickMonthYear(planner),
+              onToday: () => _turnPage(1, planner.goToToday),
+              onDecreaseMode: () => _turnPage(
+                -1,
+                () => planner.cycleMode(-1, orientation),
+                morph: true,
+              ),
+              onIncreaseMode: () => _turnPage(
+                1,
+                () => planner.cycleMode(1, orientation),
+                morph: true,
               ),
             ),
-          ],
-          SizedBox(height: shortHeight ? 4 : 8),
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: GestureDetector(
-                    key: const Key('calendar-swipe-area'),
-                    behavior: HitTestBehavior.translucent,
-                    onHorizontalDragStart: (details) =>
-                        _beginCarouselDrag(planner, mode, period),
-                    onHorizontalDragUpdate: _updateCarouselDrag,
-                    onHorizontalDragEnd: (details) =>
-                        _endCarouselDrag(planner, mode, details),
-                    onHorizontalDragCancel: _cancelCarouselDrag,
-                    onVerticalDragEnd: (details) {
-                      final dy = details.velocity.pixelsPerSecond.dy;
-                      if (dy.abs() < 220) return;
-                      final increase = dy < 0;
-                      if (increase && !planner.canIncreaseMode(orientation)) {
-                        return;
-                      }
-                      if (!increase && !planner.canDecreaseMode(orientation)) {
-                        return;
-                      }
-                      _turnPage(
-                        increase ? 1 : -1,
-                        () => planner.cycleMode(increase ? 1 : -1, orientation),
-                        morph: true,
-                      );
-                    },
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        _carouselWidth = constraints.maxWidth;
-                        final width = constraints.maxWidth;
-                        final previous = _previousPeriod == null
-                            ? null
-                            : IgnorePointer(
-                                child: RepaintBoundary(
-                                  child: _buildGrid(
-                                    context,
-                                    planner,
-                                    _previousPeriod!,
-                                    _previousPostIts,
-                                  ),
-                                ),
-                              );
-                        final next = _nextPeriod == null
-                            ? null
-                            : IgnorePointer(
-                                child: RepaintBoundary(
-                                  child: _buildGrid(
-                                    context,
-                                    planner,
-                                    _nextPeriod!,
-                                    _nextPostIts,
-                                  ),
-                                ),
-                              );
-                        final current = AnimatedSwitcher(
-                          key: ValueKey('calendar-switcher-$_gridEpoch'),
-                          duration:
-                              settings.animationsEnabled &&
-                                  !MediaQuery.disableAnimationsOf(context)
-                              ? Duration(
-                                  milliseconds: _gridMotion == _GridMotion.page
-                                      ? 420
-                                      : 360,
-                                )
-                              : Duration.zero,
-                          switchInCurve: Curves.easeInOutCubic,
-                          switchOutCurve: Curves.easeInOutCubic,
-                          layoutBuilder: (current, previous) => Stack(
-                            fit: StackFit.expand,
-                            children: [...previous, ?current],
-                          ),
-                          transitionBuilder: (child, animation) {
-                            return _gridMotion == _GridMotion.page
-                                ? _carouselTransition(child, animation)
-                                : _morphTransition(
-                                    child,
-                                    animation,
-                                    settings.animationsEnabled,
-                                  );
-                          },
-                          child: RepaintBoundary(
-                            key: ValueKey(
-                              'calendar-grid-${mode.name}-'
-                              '${period.start.toIso8601String()}-'
-                              '${period.end.toIso8601String()}',
-                            ),
-                            child: KeyedSubtree(
-                              key: const ValueKey('carousel-current-grid'),
-                              child: _buildGrid(
-                                context,
-                                planner,
-                                period,
-                                visiblePostIts,
-                              ),
-                            ),
-                          ),
-                        );
-                        return ClipRect(
-                          key: const ValueKey('calendar-carousel-clip'),
-                          child: ValueListenableBuilder<double>(
-                            valueListenable: _dragOffset,
-                            builder: (context, offset, _) => Stack(
-                              fit: StackFit.expand,
-                              clipBehavior: Clip.hardEdge,
-                              children: [
-                                if (previous != null && offset > 0)
-                                  Positioned.fill(
-                                    key: const ValueKey('carousel-previous'),
-                                    child: Transform.translate(
-                                      offset: Offset(offset - width, 0),
-                                      child: previous,
-                                    ),
-                                  ),
-                                Positioned.fill(
-                                  key: const ValueKey('carousel-current'),
-                                  child: Transform.translate(
-                                    key: const ValueKey(
-                                      'carousel-current-transform',
-                                    ),
-                                    offset: Offset(offset, 0),
-                                    child: current,
-                                  ),
-                                ),
-                                if (next != null && offset < 0)
-                                  Positioned.fill(
-                                    key: const ValueKey('carousel-next'),
-                                    child: Transform.translate(
-                                      offset: Offset(offset + width, 0),
-                                      child: next,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                if (_eventDragActive) ...[
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: 56,
-                    child: _EventWeekDropZone(
-                      key: const Key('event-week-prev'),
-                      icon: Icons.chevron_left,
-                      label: AppStrings.previousPeriod,
-                      onAccept: (postIt) =>
-                          _moveEventByWeek(context, planner, postIt, -7),
-                    ),
-                  ),
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: 56,
-                    child: _EventWeekDropZone(
-                      key: const Key('event-week-next'),
-                      icon: Icons.chevron_right,
-                      label: AppStrings.nextPeriod,
-                      onAccept: (postIt) =>
-                          _moveEventByWeek(context, planner, postIt, 7),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          SizedBox(height: shortHeight ? 2 : 8),
-          if (settings.showCalendarHints && !shortHeight)
-            Row(
-              children: [
-                Icon(
-                  Icons.touch_app_outlined,
-                  size: 16,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
+            if (planner.error != null) ...[
+              const SizedBox(height: 8),
+              Card(
+                color: theme.colorScheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
                   child: Text(
-                    isDesktopTargetPlatform
-                        ? AppStrings.calendarHintDesktop
-                        : AppStrings.calendarHint,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                    AppStrings.loadError,
+                    style: TextStyle(color: theme.colorScheme.onErrorContainer),
                   ),
                 ),
-                const SizedBox(width: 12),
-                _undatedChip(theme, planner),
-              ],
-            )
-          else if (!shortHeight)
-            Align(
-              alignment: Alignment.centerRight,
-              child: _undatedChip(theme, planner),
+              ),
+            ],
+            SizedBox(height: shortHeight ? 4 : 8),
+            if (settings.showCalendarHints)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  AppStrings.keyboardHintAgenda,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: KeyedSubtree(
+                      key: _gridKey,
+                      child: GestureDetector(
+                        key: const Key('calendar-swipe-area'),
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragStart: (details) =>
+                            _beginCarouselDrag(planner, mode, period),
+                        onHorizontalDragUpdate: _updateCarouselDrag,
+                        onHorizontalDragEnd: (details) =>
+                            _endCarouselDrag(planner, mode, details),
+                        onHorizontalDragCancel: _cancelCarouselDrag,
+                        onVerticalDragEnd: (details) {
+                          final dy = details.velocity.pixelsPerSecond.dy;
+                          if (dy.abs() < 220) return;
+                          final increase = dy < 0;
+                          if (increase &&
+                              !planner.canIncreaseMode(orientation)) {
+                            return;
+                          }
+                          if (!increase &&
+                              !planner.canDecreaseMode(orientation)) {
+                            return;
+                          }
+                          _turnPage(
+                            increase ? 1 : -1,
+                            () => planner.cycleMode(
+                              increase ? 1 : -1,
+                              orientation,
+                            ),
+                            morph: true,
+                          );
+                        },
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            _carouselWidth = constraints.maxWidth;
+                            final width = constraints.maxWidth;
+                            final previous = _previousPeriod == null
+                                ? null
+                                : IgnorePointer(
+                                    child: RepaintBoundary(
+                                      child: _buildGrid(
+                                        context,
+                                        planner,
+                                        _previousPeriod!,
+                                        _previousPostIts,
+                                      ),
+                                    ),
+                                  );
+                            final next = _nextPeriod == null
+                                ? null
+                                : IgnorePointer(
+                                    child: RepaintBoundary(
+                                      child: _buildGrid(
+                                        context,
+                                        planner,
+                                        _nextPeriod!,
+                                        _nextPostIts,
+                                      ),
+                                    ),
+                                  );
+                            final current = AnimatedSwitcher(
+                              key: ValueKey('calendar-switcher-$_gridEpoch'),
+                              duration:
+                                  settings.animationsEnabled &&
+                                      !MediaQuery.disableAnimationsOf(context)
+                                  ? Duration(
+                                      milliseconds:
+                                          _gridMotion == _GridMotion.page
+                                          ? 420
+                                          : 360,
+                                    )
+                                  : Duration.zero,
+                              switchInCurve: Curves.easeInOutCubic,
+                              switchOutCurve: Curves.easeInOutCubic,
+                              layoutBuilder: (current, previous) => Stack(
+                                fit: StackFit.expand,
+                                children: [...previous, ?current],
+                              ),
+                              transitionBuilder: (child, animation) {
+                                return _gridMotion == _GridMotion.page
+                                    ? _carouselTransition(child, animation)
+                                    : _morphTransition(
+                                        child,
+                                        animation,
+                                        settings.animationsEnabled,
+                                      );
+                              },
+                              child: RepaintBoundary(
+                                key: ValueKey(
+                                  'calendar-grid-${mode.name}-'
+                                  '${period.start.toIso8601String()}-'
+                                  '${period.end.toIso8601String()}',
+                                ),
+                                child: KeyedSubtree(
+                                  key: const ValueKey('carousel-current-grid'),
+                                  child: _buildGrid(
+                                    context,
+                                    planner,
+                                    period,
+                                    visiblePostIts,
+                                  ),
+                                ),
+                              ),
+                            );
+                            return ClipRect(
+                              key: const ValueKey('calendar-carousel-clip'),
+                              child: ValueListenableBuilder<double>(
+                                valueListenable: _dragOffset,
+                                builder: (context, offset, _) => Stack(
+                                  fit: StackFit.expand,
+                                  clipBehavior: Clip.hardEdge,
+                                  children: [
+                                    if (previous != null && offset > 0)
+                                      Positioned.fill(
+                                        key: const ValueKey(
+                                          'carousel-previous',
+                                        ),
+                                        child: Transform.translate(
+                                          offset: Offset(offset - width, 0),
+                                          child: previous,
+                                        ),
+                                      ),
+                                    Positioned.fill(
+                                      key: const ValueKey('carousel-current'),
+                                      child: Transform.translate(
+                                        key: const ValueKey(
+                                          'carousel-current-transform',
+                                        ),
+                                        offset: Offset(offset, 0),
+                                        child: current,
+                                      ),
+                                    ),
+                                    if (next != null && offset < 0)
+                                      Positioned.fill(
+                                        key: const ValueKey('carousel-next'),
+                                        child: Transform.translate(
+                                          offset: Offset(offset + width, 0),
+                                          child: next,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_eventDragActive) ...[
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 56,
+                      child: _EventWeekDropZone(
+                        key: const Key('event-week-prev'),
+                        icon: Icons.chevron_left,
+                        label: AppStrings.previousPeriod,
+                        onAccept: (postIt) =>
+                            _moveEventByWeek(context, planner, postIt, -7),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 56,
+                      child: _EventWeekDropZone(
+                        key: const Key('event-week-next'),
+                        icon: Icons.chevron_right,
+                        label: AppStrings.nextPeriod,
+                        onAccept: (postIt) =>
+                            _moveEventByWeek(context, planner, postIt, 7),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-        ],
+            SizedBox(height: shortHeight ? 2 : 8),
+            if (settings.showCalendarHints && !shortHeight)
+              Row(
+                children: [
+                  Icon(
+                    Icons.touch_app_outlined,
+                    size: 16,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isDesktopTargetPlatform
+                          ? AppStrings.calendarHintDesktop
+                          : AppStrings.calendarHint,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  _undatedChip(theme, planner),
+                ],
+              )
+            else if (!shortHeight)
+              Align(
+                alignment: Alignment.centerRight,
+                child: _undatedChip(theme, planner),
+              ),
+          ],
+        ),
       ),
     );
   }
 
   void _selectDay(PlannerController planner, DateOnly date) {
+    setState(() => _keyboardPostItId = null);
     planner.selectDate(date);
   }
 
@@ -486,30 +518,37 @@ class _AgendaPageState extends State<AgendaPage>
     );
   }
 
-  /// Calcula a janela visível, ancorando os 4 dias fora da data selecionada.
+  /// Calcula a janela visível, ancorando 4 dias e 2 semanas na data selecionada.
   ///
-  /// Ao alternar para 4 dias (ou mudar a orientação), a janela começa na data
-  /// selecionada. Selecionar outro dia já visível não desloca a grade.
+  /// Ao alternar de modo (ou de orientação), a janela começa na data
+  /// selecionada. Selecionar outro dia já visível não desloca a grade; apenas
+  /// uma data fora dos limites visíveis reancora o período.
   CalendarPeriod _periodFor(PlannerController planner, AgendaViewMode mode) {
     if (_anchoredMode != mode) {
       _anchoredMode = mode;
-      _fourDayStart = null;
-    }
-
-    if (mode != AgendaViewMode.fourDays) {
-      return CalendarPeriod.compute(
-        selectedDate: planner.selectedDate,
-        mode: mode,
-      );
+      planner.setFourDayStart(null);
+      planner.setTwoWeekStart(null);
     }
 
     final selected = planner.selectedDate;
-    var start = _fourDayStart ?? selected;
-    if (selected.isBefore(start) || selected.isAfter(start.addDays(3))) {
-      start = selected;
+    switch (mode) {
+      case AgendaViewMode.fourDays:
+        var start = planner.fourDayStart ?? selected;
+        if (selected.isBefore(start) || selected.isAfter(start.addDays(3))) {
+          start = selected;
+        }
+        planner.setFourDayStart(start);
+        return CalendarPeriod.fourDays(selectedDate: selected, start: start);
+      case AgendaViewMode.twoWeeks:
+        var start = planner.twoWeekStart ?? selected.startOfWeek;
+        if (selected.isBefore(start) || selected.isAfter(start.addDays(13))) {
+          start = selected.startOfWeek;
+        }
+        planner.setTwoWeekStart(start);
+        return CalendarPeriod.twoWeeks(selectedDate: selected, start: start);
+      default:
+        return CalendarPeriod.compute(selectedDate: selected, mode: mode);
     }
-    _fourDayStart = start;
-    return CalendarPeriod.fourDays(selectedDate: selected, start: start);
   }
 
   Widget _buildGrid(
@@ -520,7 +559,8 @@ class _AgendaPageState extends State<AgendaPage>
   ) {
     return CalendarGrid(
       period: period,
-      focusedPostItId: AppScope.of(context).navigation.focusedPostItId,
+      focusedPostItId:
+          _keyboardPostItId ?? AppScope.of(context).navigation.focusedPostItId,
       postIts: postIts,
       today: planner.today,
       selectedDate: period.selectedDate,
@@ -596,9 +636,18 @@ class _AgendaPageState extends State<AgendaPage>
     int direction,
   ) {
     if (mode == AgendaViewMode.fourDays) {
-      final start = (_fourDayStart ?? period.start).addDays(4 * direction);
+      final start = (planner.fourDayStart ?? period.start).addDays(
+        4 * direction,
+      );
       final selected = planner.selectedDate.addDays(4 * direction);
       return CalendarPeriod.fourDays(selectedDate: selected, start: start);
+    }
+    if (mode == AgendaViewMode.twoWeeks) {
+      final start = (planner.twoWeekStart ?? period.start).addDays(
+        14 * direction,
+      );
+      final selected = planner.selectedDate.addDays(14 * direction);
+      return CalendarPeriod.twoWeeks(selectedDate: selected, start: start);
     }
     final selected = shiftSelectedDate(planner.selectedDate, mode, direction);
     return CalendarPeriod.compute(selectedDate: selected, mode: mode);
@@ -682,12 +731,6 @@ class _AgendaPageState extends State<AgendaPage>
     AgendaViewMode mode,
     int direction,
   ) {
-    if (mode == AgendaViewMode.fourDays) {
-      final start = _fourDayStart ?? planner.selectedDate;
-      _fourDayStart = start.addDays(4 * direction);
-      planner.selectDate(planner.selectedDate.addDays(4 * direction));
-      return;
-    }
     if (direction > 0) {
       planner.nextPeriod(mode);
     } else {
@@ -714,26 +757,12 @@ class _AgendaPageState extends State<AgendaPage>
     AgendaViewMode mode,
     int direction,
   ) {
-    if (mode == AgendaViewMode.fourDays) {
-      _shiftFourDays(planner, direction);
-      return;
-    }
     _turnPage(
       direction,
       () => direction > 0
           ? planner.nextPeriod(mode)
           : planner.previousPeriod(mode),
     );
-  }
-
-  void _shiftFourDays(PlannerController planner, int direction) {
-    final start = _fourDayStart ?? planner.selectedDate;
-    setState(() {
-      _pageTurnDirection = direction;
-      _gridMotion = _GridMotion.page;
-      _fourDayStart = start.addDays(4 * direction);
-    });
-    planner.selectDate(planner.selectedDate.addDays(4 * direction));
   }
 
   void _turnPage(int direction, VoidCallback action, {bool morph = false}) {
@@ -828,6 +857,149 @@ class _AgendaPageState extends State<AgendaPage>
       goToAgenda: false,
       occurrence: postIt,
     );
+  }
+
+  int _keyboardIndex(List<PostIt> dayItems) {
+    final id = _keyboardPostItId;
+    if (id == null) return -1;
+    return dayItems.indexWhere((postIt) => postIt.id == id);
+  }
+
+  void _selectKeyboardPostIt(PostIt postIt) {
+    setState(() => _keyboardPostItId = postIt.id);
+  }
+
+  void _shiftKeyboardDay(PlannerController planner, int days) {
+    setState(() => _keyboardPostItId = null);
+    planner.selectDate(planner.selectedDate.addDays(days));
+  }
+
+  KeyEventResult _handleKey(
+    BuildContext context,
+    KeyEvent event,
+    PlannerController planner,
+    AgendaViewMode mode,
+    List<PostIt> dayItems,
+  ) {
+    if (isTextEditingFocused) return KeyEventResult.ignored;
+    final index = _keyboardIndex(dayItems);
+    final selected = index >= 0 ? dayItems[index] : null;
+
+    if (isMenuKey(event)) {
+      if (selected == null) return KeyEventResult.ignored;
+      final box = _gridKey.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return KeyEventResult.ignored;
+      showPostItContextMenuAt(
+        context,
+        selected,
+        globalPosition: box.localToGlobal(box.size.center(Offset.zero)),
+      );
+      return KeyEventResult.handled;
+    }
+
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final plain =
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        !HardwareKeyboard.instance.isMetaPressed;
+
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      if (HardwareKeyboard.instance.isControlPressed ||
+          HardwareKeyboard.instance.isAltPressed ||
+          HardwareKeyboard.instance.isShiftPressed) {
+        return KeyEventResult.ignored;
+      }
+      _shiftKeyboardDay(planner, key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown) {
+      if (HardwareKeyboard.instance.isControlPressed ||
+          HardwareKeyboard.instance.isAltPressed ||
+          HardwareKeyboard.instance.isShiftPressed) {
+        return KeyEventResult.ignored;
+      }
+      if (mode == AgendaViewMode.month) {
+        _shiftKeyboardDay(planner, key == LogicalKeyboardKey.arrowUp ? -7 : 7);
+        return KeyEventResult.handled;
+      }
+      final delta = key == LogicalKeyboardKey.arrowUp ? -1 : 1;
+      if (dayItems.isEmpty) return KeyEventResult.ignored;
+      final next = index < 0
+          ? (delta > 0 ? 0 : dayItems.length - 1)
+          : (index + delta).clamp(0, dayItems.length - 1);
+      _selectKeyboardPostIt(dayItems[next]);
+      return KeyEventResult.handled;
+    }
+
+    if (plain && key == LogicalKeyboardKey.keyN) {
+      final shift = HardwareKeyboard.instance.isShiftPressed;
+      _openQuickCreate(
+        context,
+        planner,
+        planner.selectedDate,
+        shift ? PostItType.event : PostItType.task,
+      );
+      return KeyEventResult.handled;
+    }
+
+    if (selected == null) return KeyEventResult.ignored;
+
+    if (key == LogicalKeyboardKey.escape) {
+      setState(() => _keyboardPostItId = null);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _openDetails(context, planner, selected);
+      return KeyEventResult.handled;
+    }
+    if (plain && key == LogicalKeyboardKey.keyE) {
+      showPostItEditorSheet(
+        context,
+        controller: planner,
+        initialDate: selected.startDate ?? planner.selectedDate,
+        existing: selected,
+      );
+      return KeyEventResult.handled;
+    }
+    if (plain && key == LogicalKeyboardKey.space) {
+      if (selected.isHighlight || selected.type != PostItType.task) {
+        return KeyEventResult.ignored;
+      }
+      _runGuarded(
+        context,
+        () => planner.setPostItStatus(
+          selected,
+          selected.status == PostItStatus.done
+              ? PostItStatus.active
+              : PostItStatus.done,
+        ),
+        AppStrings.errorSave,
+      );
+      return KeyEventResult.handled;
+    }
+    if (plain && key == LogicalKeyboardKey.delete) {
+      _deleteKeyboardPostIt(context, planner, selected);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _deleteKeyboardPostIt(
+    BuildContext context,
+    PlannerController planner,
+    PostIt postIt,
+  ) async {
+    final removed = await deletePostItWithConfirmation(
+      context,
+      planner,
+      postIt,
+    );
+    if (mounted && removed) setState(() => _keyboardPostItId = null);
   }
 }
 

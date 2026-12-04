@@ -2,15 +2,42 @@ import 'dart:convert';
 
 import '../../core/canonical_json.dart';
 import '../../core/date_only.dart';
+import '../sync/sync_payload.dart';
 
 /// Identificador do arquivo de backup do Planner.
 const backupFormatName = 'stick2planner-backup';
 
 /// Versão do layout do arquivo. Mudanças incompatíveis exigem incremento.
-const backupFormatVersion = 1;
+///
+/// v1: dados de domínio apenas.
+/// v2: inclui `data.pendingTombstones`.
+const backupFormatVersion = 2;
+
+/// Versões de layout aceitas na importação.
+const supportedBackupFormatVersions = <int>{1, 2};
+
+const _tombstoneEntities = <String>{
+  syncEntityPostIt,
+  syncEntityNote,
+  syncEntityTag,
+  syncEntityRoutine,
+  syncEntityRoutineExecution,
+};
 
 /// Versões de esquema local cujos backups podem ser importados.
-const supportedBackupSchemaVersions = <int>{4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+const supportedBackupSchemaVersions = <int>{
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+};
 
 /// Falhas previstas ao ler, validar ou aplicar um backup.
 enum BackupErrorCode {
@@ -94,6 +121,40 @@ final class BackupCounts {
       Object.hash(postIts, notes, noteLines, history, settings, tags, routines);
 }
 
+/// Tombstone pendente transportado pelo arquivo de backup.
+final class BackupPendingTombstone {
+  const BackupPendingTombstone({
+    required this.entity,
+    required this.entityId,
+    required this.payload,
+    required this.baseRev,
+    required this.changeId,
+    required this.updatedAt,
+    this.attempts = 0,
+    this.lastError,
+  });
+
+  final String entity;
+  final String entityId;
+  final Map<String, Object?> payload;
+  final int baseRev;
+  final String changeId;
+  final DateTime updatedAt;
+  final int attempts;
+  final String? lastError;
+
+  Map<String, Object?> toJson() => {
+    'entity': entity,
+    'entityId': entityId,
+    'payload': payload,
+    'baseRev': baseRev,
+    'changeId': changeId,
+    'updatedAt': updatedAt.toUtc().toIso8601String(),
+    'attempts': attempts,
+    'lastError': lastError,
+  };
+}
+
 /// Documento de backup já validado.
 final class BackupDocument {
   BackupDocument({
@@ -102,15 +163,19 @@ final class BackupDocument {
     required this.exportedAt,
     required this.data,
     this.deviceId,
+    this.formatVersion = backupFormatVersion,
   }) : counts = _countsOf(data),
+       pendingTombstones = _pendingTombstonesFromData(data, formatVersion),
        checksum = 'sha256:${canonicalSha256(data)}';
 
   final int schemaVersion;
   final String appVersion;
   final DateTime exportedAt;
   final String? deviceId;
+  final int formatVersion;
   final Map<String, Object?> data;
   final BackupCounts counts;
+  final List<BackupPendingTombstone> pendingTombstones;
   final String checksum;
 
   /// Nome sugerido, estável e ordenável.
@@ -128,7 +193,7 @@ final class BackupDocument {
 
   Map<String, Object?> toJson() => {
     'format': backupFormatName,
-    'formatVersion': backupFormatVersion,
+    'formatVersion': formatVersion,
     'appVersion': appVersion,
     'schemaVersion': schemaVersion,
     'exportedAt': exportedAt.toUtc().toIso8601String(),
@@ -154,8 +219,12 @@ final class BackupDocument {
       throw const BackupException(BackupErrorCode.invalidFormat);
     }
 
-    final formatVersion = _asInt(root['formatVersion'], 'formatVersion');
-    if (formatVersion != backupFormatVersion) {
+    // Backups muito antigos podem não ter o campo; nesse caso v1 é assumido.
+    final rawFormatVersion = root['formatVersion'];
+    final formatVersion = rawFormatVersion == null
+        ? 1
+        : _asInt(rawFormatVersion, 'formatVersion');
+    if (!supportedBackupFormatVersions.contains(formatVersion)) {
       throw BackupException(
         BackupErrorCode.unsupportedFormatVersion,
         'formatVersion=$formatVersion',
@@ -223,6 +292,7 @@ final class BackupDocument {
       appVersion: appVersion,
       exportedAt: exportedAt,
       deviceId: deviceId as String?,
+      formatVersion: formatVersion,
       data: data,
     );
   }
@@ -644,6 +714,90 @@ final class BackupDocument {
       _asString(row['value'], 'settings.value');
     }
   }
+}
+
+List<BackupPendingTombstone> _pendingTombstonesFromData(
+  Map<String, Object?> data,
+  int formatVersion,
+) {
+  if (formatVersion < 2) return const [];
+  final raw = data['pendingTombstones'];
+  if (raw == null) return const [];
+  final entries = _asList(raw, 'data.pendingTombstones');
+  final result = <BackupPendingTombstone>[];
+  for (var index = 0; index < entries.length; index++) {
+    final row = _asMap(entries[index], 'data.pendingTombstones[$index]');
+    final entity = _asString(row['entity'], 'tombstone.entity');
+    if (!_tombstoneEntities.contains(entity)) {
+      throw BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.entity inválido: $entity',
+      );
+    }
+    final entityId = _asString(row['entityId'], 'tombstone.entityId');
+    if (entityId.isEmpty || entityId.length > 200) {
+      throw const BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.entityId inválido',
+      );
+    }
+    final changeId = _asString(row['changeId'], 'tombstone.changeId');
+    if (changeId.isEmpty || changeId.length > 200) {
+      throw const BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.changeId inválido',
+      );
+    }
+    final baseRev = _asInt(row['baseRev'], 'tombstone.baseRev');
+    if (baseRev < 0) {
+      throw const BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.baseRev inválido',
+      );
+    }
+    final attemptsRaw = row['attempts'];
+    final attempts = attemptsRaw == null
+        ? 0
+        : _asInt(attemptsRaw, 'tombstone.attempts');
+    if (attempts < 0) {
+      throw const BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.attempts inválido',
+      );
+    }
+    final lastError = _optionalString(row['lastError'], 'tombstone.lastError');
+    final updatedAt = DateTime.fromMillisecondsSinceEpoch(
+      _requiredTimestamp(row['updatedAt'], 'tombstone.updatedAt'),
+      isUtc: true,
+    );
+    final payload = _asMap(row['payload'], 'tombstone.payload');
+    if (payload['id'] != entityId) {
+      throw const BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.payload.id diverge de entityId',
+      );
+    }
+    final deletedAt = payload['deletedAt'];
+    if (deletedAt is! String || DateTime.tryParse(deletedAt) == null) {
+      throw const BackupException(
+        BackupErrorCode.invalidData,
+        'tombstone.payload.deletedAt inválido',
+      );
+    }
+    result.add(
+      BackupPendingTombstone(
+        entity: entity,
+        entityId: entityId,
+        payload: payload,
+        baseRev: baseRev,
+        changeId: changeId,
+        updatedAt: updatedAt,
+        attempts: attempts,
+        lastError: lastError,
+      ),
+    );
+  }
+  return result;
 }
 
 Map<String, Object?> _asMap(Object? value, String field) {

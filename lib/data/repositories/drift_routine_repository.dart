@@ -253,16 +253,73 @@ final class DriftRoutineRepository implements RoutineRepository {
   }
 
   @override
-  Future<void> delete(String id) {
+  Future<void> delete(String id, {bool keepHistory = true}) {
     return _db.transaction(() async {
       final routine = await _loadById(id);
+      final now = DateTime.now().toUtc();
+      if (keepHistory) {
+        await _snapshotExecutions(id, routine, now);
+      } else {
+        final rows = await (_db.select(
+          _db.routineExecutions,
+        )..where((table) => table.routineId.equals(id))).get();
+        for (final row in rows) {
+          await _outbox.recordRoutineExecutionDeletion(
+            _executionFromRow(row),
+            deletedAt: now,
+          );
+        }
+        await (_db.delete(
+          _db.routineExecutions,
+        )..where((table) => table.routineId.equals(id))).go();
+      }
       await (_db.delete(
         _db.routines,
       )..where((table) => table.id.equals(id))).go();
       if (routine != null) {
-        await _outbox.recordRoutine(routine, deletedAt: DateTime.now().toUtc());
+        await _outbox.recordRoutine(routine, deletedAt: now);
       }
     });
+  }
+
+  /// Congela nome da rotina e alvo em cada execução antes de perder as tabelas.
+  Future<void> _snapshotExecutions(
+    String routineId,
+    Routine? routine,
+    DateTime at,
+  ) async {
+    if (routine == null) return;
+    final targets = <String, String>{};
+    for (final item in routine.items) {
+      targets[item.id] = item.title;
+    }
+    for (final section in routine.sections) {
+      for (final interval in section.intervals) {
+        if (interval.hasTask) {
+          targets[interval.id] = '${section.title} — ${interval.title}';
+        }
+      }
+    }
+    final rows = await (_db.select(
+      _db.routineExecutions,
+    )..where((table) => table.routineId.equals(routineId))).get();
+    for (final row in rows) {
+      final targetId = row.intervalId ?? row.itemId;
+      final targetTitle = targets[targetId];
+      await (_db.update(
+        _db.routineExecutions,
+      )..where((table) => table.id.equals(row.id))).write(
+        RoutineExecutionsCompanion(
+          routineName: Value(routine.name),
+          targetTitle: Value(targetTitle),
+        ),
+      );
+      await _outbox.recordRoutineExecution(
+        _executionFromRow(row)
+            .copyWith(routineName: routine.name, targetTitle: targetTitle),
+        at: at,
+      );
+    }
   }
 
   @override
@@ -440,6 +497,8 @@ final class DriftRoutineRepository implements RoutineRepository {
               itemId: Value(execution.itemId),
               intervalId: Value(execution.intervalId),
               reminderId: Value(execution.reminderId),
+              routineName: Value(execution.routineName),
+              targetTitle: Value(execution.targetTitle),
               date: execution.date,
               executedAt: dateTimeToStorage(execution.executedAt),
               origin: execution.origin,
@@ -456,21 +515,23 @@ final class DriftRoutineRepository implements RoutineRepository {
     final rows = await (_db.select(
       _db.routineExecutions,
     )..orderBy([(table) => OrderingTerm(expression: table.executedAt)])).get();
-    return [
-      for (final row in rows)
-        RoutineExecution(
-          id: row.id,
-          routineId: row.routineId,
-          itemId: row.itemId,
-          intervalId: row.intervalId,
-          reminderId: row.reminderId,
-          date: row.date,
-          executedAt: dateTimeFromStorage(row.executedAt),
-          origin: row.origin,
-          dedupeKey: row.dedupeKey,
-        ),
-    ];
+    return [for (final row in rows) _executionFromRow(row)];
   }
+
+  RoutineExecution _executionFromRow(RoutineExecutionRow row) =>
+      RoutineExecution(
+        id: row.id,
+        routineId: row.routineId,
+        itemId: row.itemId,
+        intervalId: row.intervalId,
+        reminderId: row.reminderId,
+        routineName: row.routineName,
+        targetTitle: row.targetTitle,
+        date: row.date,
+        executedAt: dateTimeFromStorage(row.executedAt),
+        origin: row.origin,
+        dedupeKey: row.dedupeKey,
+      );
 
   Future<Routine?> _loadById(String id) async {
     final row = await (_db.select(

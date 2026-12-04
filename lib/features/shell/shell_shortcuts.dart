@@ -116,71 +116,79 @@ Future<void> showKeyboardShortcutsDialog(BuildContext context) {
               AppStrings.keyboardShortcutsHelp,
               style: Theme.of(dialogContext).textTheme.bodySmall,
             ),
+            const SizedBox(height: 4),
+            Text(
+              AppStrings.shortcutSelectionHelp,
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
             const SizedBox(height: 12),
-            const _ShortcutRow(
-              keys: 'Ctrl + 1…4',
-              descriptionKey: _ShortcutDescription.sections,
+            _ShortcutGroup(AppStrings.shortcutGroupGlobal),
+            _ShortcutRow('Ctrl + 1…4', AppStrings.shortcutSections),
+            _ShortcutRow('Ctrl + N', AppStrings.shortcutNewItem),
+            _ShortcutRow('Ctrl + ,', AppStrings.shortcutSettings),
+            _ShortcutRow('Ctrl + Shift + S', AppStrings.shortcutSync),
+            _ShortcutRow('Ctrl + ← / →', AppStrings.shortcutPreviousPeriod),
+            _ShortcutRow('Alt + ← / →', AppStrings.shortcutDayNavigation),
+            _ShortcutRow(
+              'Ctrl + Tab / Shift + Ctrl + Tab',
+              AppStrings.shortcutNextSection,
             ),
-            const _ShortcutRow(
-              keys: 'Ctrl + N',
-              descriptionKey: _ShortcutDescription.newItem,
+            _ShortcutRow('Ctrl + + / -', AppStrings.shortcutMode),
+            _ShortcutRow('Ctrl + T', AppStrings.shortcutToday),
+            _ShortcutRow('F1 / Ctrl + /', AppStrings.shortcutHelp),
+            _ShortcutGroup(AppStrings.shortcutGroupAgenda),
+            _ShortcutRow('← / →', AppStrings.shortcutAgendaDayNavigation),
+            _ShortcutRow('↑ / ↓', AppStrings.shortcutAgendaItemNavigation),
+            _ShortcutRow('', AppStrings.shortcutAgendaMonthNavigation),
+            _ShortcutRow('Enter', AppStrings.shortcutOpenItem),
+            _ShortcutRow('E', AppStrings.shortcutEditItem),
+            _ShortcutRow('N', AppStrings.shortcutNewTask),
+            _ShortcutRow('Shift + N', AppStrings.shortcutNewEvent),
+            _ShortcutRow('Space', AppStrings.shortcutToggleItem),
+            _ShortcutRow('Delete', AppStrings.shortcutDeleteItem),
+            _ShortcutRow('Esc', AppStrings.shortcutClearSelection),
+            _ShortcutRow('', AppStrings.shortcutMenuKey),
+            _ShortcutGroup(AppStrings.shortcutGroupInbox),
+            _ShortcutRow('↑ / ↓', AppStrings.shortcutListNavigation),
+            _ShortcutRow('Enter', AppStrings.shortcutOpenItem),
+            _ShortcutRow('E', AppStrings.shortcutEditItem),
+            _ShortcutRow('Space', AppStrings.shortcutToggleItem),
+            _ShortcutRow('Delete', AppStrings.shortcutDeleteItem),
+            _ShortcutRow('Esc', AppStrings.shortcutClearSelection),
+            _ShortcutRow('', AppStrings.shortcutMenuKey),
+            _ShortcutGroup(AppStrings.shortcutGroupNotes),
+            _ShortcutRow('↑ / ↓', AppStrings.shortcutListNavigation),
+            _ShortcutRow('Enter', AppStrings.shortcutOpenItem),
+            _ShortcutRow('E', AppStrings.shortcutEditItem),
+            _ShortcutRow('N', AppStrings.shortcutNewNote),
+            _ShortcutRow('Delete', AppStrings.shortcutDeleteItem),
+            _ShortcutRow('Esc', AppStrings.shortcutClearSelection),
+            _ShortcutRow('', AppStrings.shortcutMenuKey),
+            _ShortcutGroup(AppStrings.shortcutGroupRoutines),
+            _ShortcutRow('← / →', AppStrings.shortcutAgendaDayNavigation),
+            _ShortcutRow('↑ / ↓', AppStrings.shortcutListNavigation),
+            _ShortcutRow('P', AppStrings.shortcutRoutineProgress),
+            _ShortcutRow('Enter', AppStrings.shortcutExpandRoutine),
+            _ShortcutRow('E', AppStrings.shortcutEditItem),
+            _ShortcutRow('N', AppStrings.shortcutNewRoutine),
+            _ShortcutRow('Space', AppStrings.shortcutToggleItem),
+            _ShortcutRow('Delete', AppStrings.shortcutDeleteItem),
+            _ShortcutRow(
+              'Delete (atividade)',
+              AppStrings.shortcutDeleteActivity,
             ),
-            const _ShortcutRow(
-              keys: 'Ctrl + ,',
-              descriptionKey: _ShortcutDescription.settings,
+            _ShortcutRow('Esc', AppStrings.shortcutClearSelection),
+            _ShortcutRow('', AppStrings.shortcutMenuKey),
+            _ShortcutGroup(AppStrings.shortcutGroupEditors),
+            _ShortcutRow('Ctrl + S / Ctrl + Enter', AppStrings.shortcutSave),
+            _ShortcutRow('Ctrl + B / I / K', AppStrings.shortcutMarkdown),
+            _ShortcutRow('Ctrl + Shift + P', AppStrings.shortcutNotePreview),
+            _ShortcutRow('Right-click', AppStrings.shortcutContextMenu),
+            _ShortcutRow(
+              'Ctrl+click / Shift+click',
+              AppStrings.shortcutLineSelection,
             ),
-            const _ShortcutRow(
-              keys: 'Ctrl + Shift + S',
-              descriptionKey: _ShortcutDescription.sync,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl + ← / →',
-              descriptionKey: _ShortcutDescription.period,
-            ),
-            const _ShortcutRow(
-              keys: 'Alt + ← / →',
-              descriptionKey: _ShortcutDescription.dayNav,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl + Tab / Shift + Ctrl + Tab',
-              descriptionKey: _ShortcutDescription.nextSection,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl + + / -',
-              descriptionKey: _ShortcutDescription.mode,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl + T',
-              descriptionKey: _ShortcutDescription.today,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl + S / Ctrl + Enter',
-              descriptionKey: _ShortcutDescription.save,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl + B / I / K',
-              descriptionKey: _ShortcutDescription.markdown,
-            ),
-            const _ShortcutRow(
-              keys: 'Right-click',
-              descriptionKey: _ShortcutDescription.contextMenu,
-            ),
-            const _ShortcutRow(
-              keys: 'Ctrl+click / Shift+click',
-              descriptionKey: _ShortcutDescription.lineSelection,
-            ),
-            const _ShortcutRow(
-              keys: 'Delete',
-              descriptionKey: _ShortcutDescription.delete,
-            ),
-            const _ShortcutRow(
-              keys: 'Esc',
-              descriptionKey: _ShortcutDescription.escape,
-            ),
-            const _ShortcutRow(
-              keys: 'F1 / Ctrl + /',
-              descriptionKey: _ShortcutDescription.help,
-            ),
+            _ShortcutRow('Esc', AppStrings.close),
           ],
         ),
       ),
@@ -194,50 +202,32 @@ Future<void> showKeyboardShortcutsDialog(BuildContext context) {
   );
 }
 
-enum _ShortcutDescription {
-  sections,
-  newItem,
-  settings,
-  sync,
-  period,
-  nextSection,
-  dayNav,
-  mode,
-  today,
-  save,
-  markdown,
-  contextMenu,
-  lineSelection,
-  delete,
-  escape,
-  help,
+class _ShortcutGroup extends StatelessWidget {
+  const _ShortcutGroup(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 4),
+      child: Text(
+        title,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
 }
 
 class _ShortcutRow extends StatelessWidget {
-  const _ShortcutRow({required this.keys, required this.descriptionKey});
+  const _ShortcutRow(this.keys, this.description);
 
   final String keys;
-  final _ShortcutDescription descriptionKey;
-
-  String get _description => switch (descriptionKey) {
-    _ShortcutDescription.sections => AppStrings.shortcutSections,
-    _ShortcutDescription.newItem => AppStrings.shortcutNewItem,
-    _ShortcutDescription.settings => AppStrings.shortcutSettings,
-    _ShortcutDescription.sync => AppStrings.shortcutSync,
-    _ShortcutDescription.period =>
-      '${AppStrings.shortcutPreviousPeriod} / ${AppStrings.shortcutNextPeriod}',
-    _ShortcutDescription.nextSection => AppStrings.shortcutNextSection,
-    _ShortcutDescription.dayNav => AppStrings.shortcutDayNavigation,
-    _ShortcutDescription.mode => AppStrings.shortcutMode,
-    _ShortcutDescription.today => AppStrings.shortcutToday,
-    _ShortcutDescription.save => AppStrings.shortcutSave,
-    _ShortcutDescription.markdown => AppStrings.shortcutMarkdown,
-    _ShortcutDescription.contextMenu => AppStrings.shortcutContextMenu,
-    _ShortcutDescription.lineSelection => AppStrings.shortcutLineSelection,
-    _ShortcutDescription.delete => AppStrings.shortcutDelete,
-    _ShortcutDescription.escape => AppStrings.close,
-    _ShortcutDescription.help => AppStrings.shortcutHelp,
-  };
+  final String description;
 
   @override
   Widget build(BuildContext context) {
@@ -247,19 +237,18 @@ class _ShortcutRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 150,
-            child: Text(
-              keys,
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                fontFamily: 'monospace',
+          if (keys.isNotEmpty)
+            SizedBox(
+              width: 150,
+              child: Text(
+                keys,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFamily: 'monospace',
+                ),
               ),
             ),
-          ),
-          Expanded(
-            child: Text(_description, style: theme.textTheme.bodyMedium),
-          ),
+          Expanded(child: Text(description, style: theme.textTheme.bodyMedium)),
         ],
       ),
     );

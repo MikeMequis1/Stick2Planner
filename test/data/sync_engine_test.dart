@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stick2planner/core/date_only.dart';
 import 'package:stick2planner/data/db/app_database.dart';
@@ -20,7 +22,7 @@ import 'package:stick2planner/domain/entities/post_it_history.dart';
 import 'package:stick2planner/domain/entities/routine.dart';
 
 final class FakeTransport implements SyncTransport {
-  FakeTransport(this.handler);
+  FakeTransport(this.handler, {this.replaceHandler, this.snapshotHandler});
 
   final FutureOr<SyncResponse> Function(
     int call,
@@ -28,6 +30,9 @@ final class FakeTransport implements SyncTransport {
     int since,
   )
   handler;
+  final FutureOr<SyncReplaceResult> Function(List<SyncSnapshotEntity> entities)?
+  replaceHandler;
+  final FutureOr<RemoteSyncSnapshot> Function()? snapshotHandler;
 
   int calls = 0;
   final List<List<SyncChange>> sent = [];
@@ -61,13 +66,16 @@ final class FakeTransport implements SyncTransport {
 
   @override
   Future<RemoteSyncSnapshot> snapshot() async =>
+      snapshotHandler?.call() ??
       const RemoteSyncSnapshot(entities: [], cursor: 0);
 
   @override
   Future<SyncReplaceResult> replace({
     required String deviceId,
     required List<SyncSnapshotEntity> entities,
-  }) async => const SyncReplaceResult(revs: {}, cursor: 0);
+  }) async =>
+      replaceHandler?.call(entities) ??
+      const SyncReplaceResult(revs: {}, cursor: 0);
 }
 
 void main() {
@@ -179,6 +187,270 @@ void main() {
     final state = SyncStateStore(db);
     expect(await state.cursor(), 0);
     expect(await state.lastError(), isNotNull);
+  });
+
+  test('tombstone de execução sobrevive ao reinício até o ack', () async {
+    final directory = await Directory.systemTemp.createTemp('s2p_sync_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File(p.join(directory.path, 'planner.sqlite'));
+
+    var db = AppDatabase(NativeDatabase(file));
+    final repository = DriftRoutineRepository(db);
+    await repository.save(
+      Routine(
+        id: 'r1',
+        name: 'Hidratação',
+        weekdays: const {3},
+        items: const [
+          RoutineItem(
+            id: 'water',
+            routineId: 'r1',
+            title: 'Beber água',
+            position: 0,
+          ),
+        ],
+        createdAt: t0,
+        updatedAt: t0,
+      ),
+    );
+    await repository.recordExecution(
+      RoutineExecution(
+        id: 'exec-1',
+        routineId: 'r1',
+        itemId: 'water',
+        date: DateOnly(2026, 11, 4),
+        executedAt: t0,
+        origin: RoutineExecutionOrigin.app,
+        dedupeKey: 'item|water|2026-11-04|manual',
+      ),
+    );
+    await repository.delete('r1', keepHistory: false);
+    await db.close();
+
+    db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(await DriftRoutineRepository(db).loadExecutions(), isEmpty);
+    final pending = await db.select(db.syncOutbox).get();
+    final tombstone = pending.singleWhere((row) => row.entityId == 'exec-1');
+    expect(tombstone.payload, contains('deletedAt'));
+
+    final transport = FakeTransport(
+      (call, changes, since) => response(
+        acks: [
+          for (final change in changes)
+            SyncAck(
+              changeId: change.changeId,
+              entity: change.entity,
+              entityId: change.entityId,
+              rev: 1,
+            ),
+        ],
+        cursor: 1,
+      ),
+    );
+    await engineFor(db, transport).run();
+
+    expect(await db.select(db.syncOutbox).get(), isEmpty);
+  });
+
+  test('manter local reaplica exclusão terminal vinda do servidor', () async {
+    final db = openDb();
+    final repository = DriftRoutineRepository(db);
+    await repository.save(
+      Routine(
+        id: 'r1',
+        name: 'Hidratação',
+        weekdays: const {3},
+        items: const [
+          RoutineItem(
+            id: 'water',
+            routineId: 'r1',
+            title: 'Beber água',
+            position: 0,
+          ),
+        ],
+        createdAt: t0,
+        updatedAt: t0,
+      ),
+    );
+    await repository.recordExecution(
+      RoutineExecution(
+        id: 'exec-1',
+        routineId: 'r1',
+        itemId: 'water',
+        date: DateOnly(2026, 11, 4),
+        executedAt: t0,
+        origin: RoutineExecutionOrigin.app,
+        dedupeKey: 'item|water|2026-11-04|manual',
+      ),
+    );
+    final transport = FakeTransport(
+      (call, changes, since) => response(),
+      replaceHandler: (entities) => SyncReplaceResult(
+        revs: const {},
+        cursor: 5,
+        deletions: [
+          SyncSnapshotEntity(
+            entity: syncEntityRoutineExecution,
+            entityId: 'exec-1',
+            rev: 3,
+            updatedAt: t0,
+            deleted: true,
+            payload: const {},
+          ),
+        ],
+      ),
+    );
+
+    await engineFor(db, transport).replaceWithLocal();
+
+    expect(await repository.loadExecutions(), isEmpty);
+    final state = await db.select(db.syncRowStates).get();
+    expect(state.singleWhere((row) => row.entityId == 'exec-1').serverRev, 3);
+  });
+
+  test('manter remoto substitui o histórico local pelo servidor', () async {
+    final db = openDb();
+    final repository = DriftRoutineRepository(db);
+    await repository.save(
+      Routine(
+        id: 'r1',
+        name: 'Local',
+        weekdays: const {3},
+        items: const [
+          RoutineItem(
+            id: 'water',
+            routineId: 'r1',
+            title: 'Beber água',
+            position: 0,
+          ),
+        ],
+        createdAt: t0,
+        updatedAt: t0,
+      ),
+    );
+    await repository.recordExecution(
+      RoutineExecution(
+        id: 'exec-local',
+        routineId: 'r1',
+        itemId: 'water',
+        date: DateOnly(2026, 11, 4),
+        executedAt: t0,
+        origin: RoutineExecutionOrigin.app,
+        dedupeKey: 'item|water|2026-11-04|manual',
+      ),
+    );
+    final remote = RoutineExecution(
+      id: 'exec-remote',
+      routineId: 'r-remote',
+      routineName: 'Remota',
+      targetTitle: 'Ler',
+      itemId: 'read',
+      date: DateOnly(2026, 11, 5),
+      executedAt: t0,
+      origin: RoutineExecutionOrigin.app,
+      dedupeKey: 'item|read|2026-11-05|manual',
+    );
+    final transport = FakeTransport(
+      (call, changes, since) => response(),
+      snapshotHandler: () => RemoteSyncSnapshot(
+        entities: [
+          SyncSnapshotEntity(
+            entity: syncEntityRoutineExecution,
+            entityId: remote.id,
+            rev: 2,
+            updatedAt: t0,
+            deleted: false,
+            payload: routineExecutionPayload(remote),
+          ),
+        ],
+        cursor: 9,
+      ),
+    );
+
+    final report = await engineFor(db, transport).replaceWithRemote();
+
+    expect(
+      (await repository.loadExecutions()).map((execution) => execution.id),
+      ['exec-remote'],
+    );
+    expect(report.cursor, 9);
+  });
+
+  test('manter remoto preserva tombstones pendentes', () async {
+    final db = openDb();
+    final repository = DriftRoutineRepository(db);
+    final routine = Routine(
+      id: 'r1',
+      name: 'Hidratação',
+      weekdays: const {3},
+      items: const [
+        RoutineItem(
+          id: 'water',
+          routineId: 'r1',
+          title: 'Beber água',
+          position: 0,
+        ),
+      ],
+      createdAt: t0,
+      updatedAt: t0,
+    );
+    final execution = RoutineExecution(
+      id: 'exec-1',
+      routineId: 'r1',
+      itemId: 'water',
+      date: DateOnly(2026, 11, 4),
+      executedAt: t0,
+      origin: RoutineExecutionOrigin.app,
+      dedupeKey: 'item|water|2026-11-04|manual',
+    );
+    await repository.save(routine);
+    await repository.recordExecution(execution);
+    await repository.delete('r1', keepHistory: false);
+
+    final transport = FakeTransport(
+      (call, changes, since) => response(),
+      snapshotHandler: () => RemoteSyncSnapshot(
+        entities: [
+          SyncSnapshotEntity(
+            entity: syncEntityRoutine,
+            entityId: 'r1',
+            rev: 3,
+            updatedAt: t0,
+            deleted: false,
+            payload: routinePayload(routine),
+          ),
+          SyncSnapshotEntity(
+            entity: syncEntityRoutineExecution,
+            entityId: 'exec-1',
+            rev: 3,
+            updatedAt: t0,
+            deleted: false,
+            payload: routineExecutionPayload(execution),
+          ),
+        ],
+        cursor: 8,
+      ),
+    );
+
+    await engineFor(db, transport).replaceWithRemote();
+
+    expect(await repository.loadAll(), isEmpty);
+    expect(await repository.loadExecutions(), isEmpty);
+    final pending = await db.select(db.syncOutbox).get();
+    expect(pending, hasLength(2));
+    expect(pending.every((row) => row.payload.contains('deletedAt')), isTrue);
+  });
+
+  test('manter remoto descarta atualização pendente comum', () async {
+    final db = openDb();
+    await DriftPostItRepository(db).save(localPostIt());
+    final transport = FakeTransport((call, changes, since) => response());
+
+    await engineFor(db, transport).replaceWithRemote();
+
+    expect(await DriftPostItRepository(db).loadAll(), isEmpty);
+    expect(await db.select(db.syncOutbox).get(), isEmpty);
   });
 
   test('servidor vence: aplica versão e cria cópia de conflito', () async {
@@ -446,6 +718,52 @@ void main() {
       (await db.select(db.syncOutbox).get()).single.entity,
       syncEntityRoutine,
     );
+  });
+
+  test('outbox não suportada não bloqueia entidades suportadas', () async {
+    final db = openDb();
+    final recorder = SyncOutboxRecorder(db);
+    for (var index = 0; index < 11; index++) {
+      await recorder.recordRoutineExecution(
+        RoutineExecution(
+          id: 'unsupported-$index',
+          routineId: 'r1',
+          date: DateOnly(2026, 11, 4),
+          executedAt: t0,
+          origin: RoutineExecutionOrigin.app,
+          dedupeKey: 'unsupported|$index',
+        ),
+      );
+    }
+    await DriftPostItRepository(db).save(localPostIt());
+    final transport = FakeTransport(
+      (call, changes, since) => response(
+        acks: [
+          for (final change in changes)
+            SyncAck(
+              changeId: change.changeId,
+              entity: change.entity,
+              entityId: change.entityId,
+              rev: 1,
+            ),
+        ],
+        cursor: 1,
+      ),
+    );
+    final engine = SyncEngine(
+      database: db,
+      transport: transport,
+      state: SyncStateStore(db),
+      now: () => t0,
+      batchSize: 2,
+      supportsRoutineExecutions: false,
+    );
+
+    final report = await engine.run();
+
+    expect(report.pushed, 1);
+    expect(transport.sent.single.single.entity, syncEntityPostIt);
+    expect(await db.select(db.syncOutbox).get(), hasLength(11));
   });
 
   test('histórico órfão não bloqueia a aplicação de rotinas', () async {

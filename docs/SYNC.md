@@ -27,16 +27,40 @@ Stick2Planner device                         Stick2Server
   routine cards or reminders.
 - Local writes land in SQLite and in the outbox in the same transaction.
 - The device can stay offline indefinitely; pending changes remain queued.
+- A sync round sends at most 200 changes and repeats until the supported outbox
+  is empty. Three consecutive rounds without progress stop the loop and leave
+  the remaining rows queued for the next sync. A 1,000-row deletion therefore
+  takes five requests, not one acknowledged batch.
+- Pull returns at most one page of 200 remote changes per round. A remote
+  backlog larger than that may need another sync; the server's `more` flag is
+  not yet looped client-side.
 
-Current compatibility: Stick2Server **0.2.3** targets Stick2Planner **0.10.5**.
+Current compatibility: Stick2Server **0.2.4** targets Stick2Planner **0.10.5**.
 The server keeps accepting older clients.
 
 | Server | App behavior |
 | --- | --- |
 | 0.2.2+ | Accepts the atomic `routine` entity |
-| 0.2.3+ | Accepts `routineExecution` history |
+| 0.2.3+ | Accepts `routineExecution` history and tombstones |
+| 0.2.4+ | Treats routine-execution deletion as terminal and reports protected tombstones on `/v1/sync/replace` |
 | below 0.2.2 | Routine changes stay in the local outbox; other entities sync normally |
 | below 0.2.3 | Routine executions stay in the local outbox; routines still sync on 0.2.2 |
+
+A new app can propagate execution deletions to 0.2.3 because the server already
+stores the generic `deleted` flag. The terminal protection in 0.2.4 prevents an
+old client from recreating the execution with a later timestamp.
+
+| Client | Server | Guarantee |
+| --- | --- | --- |
+| Current app | 0.2.4 | Verified end-to-end over HTTP: terminal execution deletion, keep/purge, offline restart, backup restore and 450-row batches |
+| Current app | 0.2.3 | Deletion tombstones are stored, but an old client can still overwrite an execution because the server lacks terminal protection (not runtime-tested) |
+| Old client | 0.2.4 | The server rejects recreation. The old client may still display its local stale copy until it updates (server behavior tested, old app not runtime-tested) |
+| Old client | 0.2.3 | No terminal deletion guarantee |
+| Current app | below 0.2.3 | Execution changes stay queued in the outbox; other entities continue syncing |
+
+Transport compatibility (JSON accepted) is not the same as data-integrity
+compatibility. Only current app + 0.2.4 has a verified terminal-deletion
+guarantee.
 
 The app checks `/v1/health` before deciding which entities it may send.
 
@@ -53,8 +77,11 @@ The app checks `/v1/health` before deciding which entities it may send.
 - `routine` is atomic: name, details, mode, weekdays, `createdAt`, `updatedAt`,
   tombstone, simple items/completions and nested `sections`/`intervals` for
   complete routines. Reminder configuration travels inside the same payload.
-- `routineExecution` is immutable append-only history with a stable ID and
-  `dedupeKey`, so repeated notification taps or pushes cannot duplicate it.
+- `routineExecution` is append-only history with a stable ID and `dedupeKey`,
+  so repeated notification taps or pushes cannot duplicate it. A deletion
+  tombstone adds `deletedAt`; the row is removed locally and the tombstone stays
+  in the outbox until the server ack. The server stores the tombstone and no
+  later update can recreate that execution.
 
 ## 2. Credentials
 
@@ -238,8 +265,8 @@ when this is the first sync or when there are no pending local changes:
 
 | Choice | Effect |
 | --- | --- |
-| **Keep local** | Uploads the local snapshot and tombstones remote items that do not exist locally; history is preserved |
-| **Keep remote** | Replaces local post-its, notes, tags and routines with the server snapshot |
+| **Keep local** | Uploads the local snapshot and tombstones remote items that do not exist locally; history is preserved, except executions already deleted on the server |
+| **Keep remote** | Replaces local post-its, notes, tags, routines and executions with the server snapshot. Pending tombstones are preserved and remain queued; other unsent pending edits are discarded after an explicit confirmation |
 | **Cancel** | Changes neither side |
 
 If automatic sync finds this divergence, it does not decide: it stays in
@@ -287,6 +314,24 @@ Older clients that do not understand `mode`/`sections` cannot display complete
 cards. Stick2Server protects stored complete cards when such a client updates a
 routine without those keys; the old client still needs an update to edit cards.
 
+### Routine execution deletions
+
+- The terminal guarantee applies to `routineExecution`. Post-it, note, tag and
+  routine tombstones still follow the generic conflict rule: a genuinely newer
+  server update can win. Backup transport preserves those tombstones, but does
+  not change their conflict semantics.
+- A local deletion writes a tombstone (`deletedAt`) to the outbox and removes the
+  execution locally in the same transaction.
+- The outbox row is kept until the server ack; a network failure or app restart
+  does not lose the pending deletion.
+- The server treats execution deletion as terminal: if a stale client sends an
+  update for an already-deleted execution, the server acknowledges the current
+  revision and keeps the tombstone.
+- On a revision conflict, a deleted server execution wins over any local update;
+  a local deletion wins over a non-deleted server update and is retried.
+- `/v1/sync/replace` ("keep local") reports protected execution tombstones in
+  `deletions`; the app deletes those local copies instead of resurrecting them.
+
 ### Application order
 
 Remote changes are applied in dependency order. Tags go first, then notes, then
@@ -305,13 +350,49 @@ intact.
 
 - No server, account or network is required for local use.
 - Every mutation writes locally first; the outbox is the durable queue.
+- Deleted routine executions remain in the outbox as tombstones until an ack;
+  they are not discarded just because the history was removed locally.
 - Sync never deletes local data because the server is unavailable.
 - A revoked token returns **401**; local data remains and the device must pair
   again.
 - Routine/execution changes against too-old servers stay queued instead of
   failing the whole sync.
-- Backup import clears sync queues and merge bases because they no longer
-  describe the imported data. Device ID and server configuration are preserved.
+- Backup import clears ordinary sync queues and merge bases, but preserves
+  pending tombstones (same `changeId`, `baseRev` and timestamp) and the
+  revisions of restored routines. Deleted entities are removed again from the
+  restored dataset, so a backup cannot silently cancel a pending deletion.
+  Device ID and server configuration are preserved.
+- A backup taken before an already-synced deletion can temporarily restore that
+  record locally. Preserved routine revisions stop it from being uploaded as a
+  new row, and the next sync pulls the server tombstone and removes it. While
+  completely offline right after the import, the record may still be visible
+  until that sync happens.
+
+### Backup tombstone portability
+
+- Backup `formatVersion` 2 adds `data.pendingTombstones`. Version 1 and a
+  missing version remain importable; an unknown version is rejected. Older
+  clients that only understand v1 reject v2 files instead of importing them
+  without deletions.
+- Export reads domain data and the outbox in one SQLite transaction. It includes
+  only rows whose payload has `deletedAt`; ordinary pending updates are not
+  exported.
+- Each tombstone keeps `entity`, `entityId`, payload, `baseRev`, `changeId`,
+  `updatedAt`, `attempts` and `lastError`. The checksum covers the list because
+  it is inside `data`.
+- Import merges the file list with tombstones already in the destination. For
+  the same entity it keeps the higher `baseRev`; on a tie, the later
+  `updatedAt`; identical state keeps one local operation. A malformed or
+  genuinely ambiguous pair aborts the whole import.
+- After restoring data, import re-applies every merged tombstone locally and
+  re-enqueues it without changing its identity. A `changeId` from the source is
+  reused, so the server can deduplicate the operation.
+- Backup parse and the destructive replacement run before/inside the local
+  transaction; a failure leaves the previous data and tombstones intact.
+- A backup exported offline therefore carries its unsent deletions to another
+  installation, which can sync them directly.
+- Non-tombstone pending edits are discarded by a backup import; the
+  confirmation dialog warns when that will happen.
 
 ## 10. Devices and revocation
 
@@ -352,6 +433,7 @@ intact.
 | Review required keeps returning | Local/remote counts diverge | Choose **Keep local**, **Keep remote** or **Cancel** explicitly |
 | Routine changes stay pending | Server older than 0.2.2 | Update Stick2Server |
 | Execution history stays pending | Server older than 0.2.3 | Update Stick2Server |
+| Deleted history reappears after a stale device syncs | Server older than 0.2.4 | Update Stick2Server; the new app still applies remote tombstones |
 | Pairing fails on Linux | No Secret Service/keyring | Start GNOME Keyring/KWallet |
 | Sync works on USB tunnel but not Wi-Fi | Address points to `127.0.0.1` | Pair again with the LAN/Tailscale URL |
 
@@ -372,8 +454,22 @@ Server-side deployment and logs are documented in the
 - Engine and conflict rules: `lib/data/sync/sync_engine.dart`.
 - Outbox, payloads, dataset and merge: `lib/data/sync/`.
 - Two-device convergence tests: `test/data/sync_two_devices_test.dart`.
+- Batch-size tests (199/200/201/450/1000): `test/data/sync_batch_test.dart`.
+- Backup/tombstone tests: `test/data/backup_service_test.dart`.
+- HTTP integration with a real Stick2Server process: `test/integration/sync_http_test.dart`.
 - Pairing payload tests: `test/data/pairing_payload_test.dart`.
 
-The sync tests use an in-memory transport/server and do not require a real
-network. For a real integration check, run Stick2Server locally and follow the
-pairing flow above.
+Most sync tests use an in-memory transport/server and do not require a real
+network. The HTTP integration suite starts `../stick2server/bin/server.dart` on a
+free loopback port with a temporary database, pairs two independent clients,
+and exercises online deletion, offline deletion plus restart, stale updates,
+keep-history, replace, backup restoration and a 450-tombstone batch. It skips
+automatically when the sibling Stick2Server repository is not present:
+
+```bash
+flutter test test/integration/sync_http_test.dart
+flutter test test/data/sync_batch_test.dart
+```
+
+To run it, Stick2Server must already have its dependencies resolved
+(`dart pub get` in that repository) and the `dart` SDK must be available.

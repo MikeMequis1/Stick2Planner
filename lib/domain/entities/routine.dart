@@ -385,6 +385,8 @@ final class RoutineExecution {
     this.itemId,
     this.intervalId,
     this.reminderId,
+    this.routineName,
+    this.targetTitle,
   });
 
   final String id;
@@ -392,6 +394,11 @@ final class RoutineExecution {
   final String? itemId;
   final String? intervalId;
   final String? reminderId;
+
+  /// Snapshot gravado ao excluir a rotina mantendo o histórico.
+  final String? routineName;
+  final String? targetTitle;
+
   final DateOnly date;
   final DateTime executedAt;
   final RoutineExecutionOrigin origin;
@@ -400,6 +407,8 @@ final class RoutineExecution {
   RoutineExecution copyWith({
     DateTime? executedAt,
     RoutineExecutionOrigin? origin,
+    String? routineName,
+    String? targetTitle,
   }) => RoutineExecution(
     id: id,
     routineId: routineId,
@@ -410,5 +419,7 @@ final class RoutineExecution {
     itemId: itemId,
     intervalId: intervalId,
     reminderId: reminderId,
+    routineName: routineName ?? this.routineName,
+    targetTitle: targetTitle ?? this.targetTitle,
   );
 }

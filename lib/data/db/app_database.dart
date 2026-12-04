@@ -19,8 +19,8 @@ part 'app_database.g.dart';
 
 /// Banco local do aplicativo.
 ///
-/// Esquema v5: preferências, post-its, notas (texto Markdown ou linhas),
-/// histórico, snapshots, fila de sincronização e revisões por entidade.
+/// Esquema v14: preferências, post-its, notas (texto Markdown ou linhas),
+/// histórico, rotinas/execuções, fila de sincronização e revisões por entidade.
 @DriftDatabase(
   tables: [
     AppSettings,
@@ -47,7 +47,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -200,6 +200,22 @@ class AppDatabase extends _$AppDatabase {
               JOIN routine_sections rs ON rs.id = ri.section_id
             ''');
           }
+        }
+      }
+      if (from < 14) {
+        if (await _hasTable('routine_executions') &&
+            !await _hasColumn('routine_executions', 'routine_name')) {
+          await migrator.addColumn(
+            routineExecutions,
+            routineExecutions.routineName,
+          );
+        }
+        if (await _hasTable('routine_executions') &&
+            !await _hasColumn('routine_executions', 'target_title')) {
+          await migrator.addColumn(
+            routineExecutions,
+            routineExecutions.targetTitle,
+          );
         }
       }
     },

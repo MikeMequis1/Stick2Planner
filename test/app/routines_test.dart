@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stick2planner/app/bootstrap.dart';
 import 'package:stick2planner/app/controllers/routines_controller.dart';
 import 'package:stick2planner/core/date_only.dart';
 import 'package:stick2planner/domain/entities/routine.dart';
@@ -228,6 +229,95 @@ void main() {
     );
     expect(duplicate, isFalse);
     expect(routines.executions, hasLength(2));
+  });
+
+  test('excluir mantendo histórico preserva snapshots após reabrir', () async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+    final routines = dependencies.routines;
+    final monday = DateOnly(2026, 11, 9);
+    final routine = await routines.saveRoutine(
+      name: 'Hidratação',
+      weekdays: {1},
+      items: const [RoutineItemInput(id: 'water', title: 'Beber água')],
+    );
+    await routines.recordExecution(
+      routineId: routine.id,
+      date: monday,
+      origin: RoutineExecutionOrigin.app,
+      itemId: 'water',
+    );
+
+    await routines.deleteRoutine(routine, keepHistory: true);
+
+    expect(routines.routines, isEmpty);
+    expect(routines.executions, hasLength(1));
+    expect(routines.executions.single.routineName, 'Hidratação');
+    expect(routines.executions.single.targetTitle, 'Beber água');
+
+    final reopened = AppDependencies.fromDatabase(
+      dependencies.database,
+      clock: FixedClock(DateTime(2026, 11, 9, 8)),
+    );
+    await reopened.initialize();
+    expect(reopened.routines.routines, isEmpty);
+    expect(reopened.routines.executions.single.routineName, 'Hidratação');
+    expect(reopened.routines.executions.single.targetTitle, 'Beber água');
+    reopened.planner.dispose();
+    reopened.notes.dispose();
+  });
+
+  test('excluir histórico remove somente os registros da rotina', () async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+    final routines = dependencies.routines;
+    final monday = DateOnly(2026, 11, 9);
+    final first = await routines.saveRoutine(
+      name: 'Primeira',
+      weekdays: {1},
+      items: const [RoutineItemInput(id: 'a', title: 'A')],
+    );
+    final second = await routines.saveRoutine(
+      name: 'Segunda',
+      weekdays: {1},
+      items: const [RoutineItemInput(id: 'b', title: 'B')],
+    );
+    await routines.recordExecution(
+      routineId: first.id,
+      date: monday,
+      origin: RoutineExecutionOrigin.app,
+      itemId: 'a',
+    );
+    await routines.recordExecution(
+      routineId: second.id,
+      date: monday,
+      origin: RoutineExecutionOrigin.app,
+      itemId: 'b',
+    );
+    final firstExecutionId = routines.executions
+        .singleWhere((execution) => execution.routineId == first.id)
+        .id;
+    final secondExecutionId = routines.executions
+        .singleWhere((execution) => execution.routineId == second.id)
+        .id;
+
+    await routines.deleteRoutine(first, keepHistory: false);
+
+    expect(routines.routines.single.id, second.id);
+    expect(routines.executions, hasLength(1));
+    expect(routines.executions.single.routineId, second.id);
+    final pending = await dependencies.database
+        .select(dependencies.database.syncOutbox)
+        .get();
+    final pendingIds = pending.map((row) => row.entityId).toSet();
+    expect(pendingIds, contains(firstExecutionId));
+    expect(pendingIds, contains(secondExecutionId));
+    expect(
+      pending.singleWhere((row) => row.entityId == firstExecutionId).payload,
+      contains('deletedAt'),
+    );
   });
 
   test('rotina completa persiste cards, intervalos e conclusão', () async {

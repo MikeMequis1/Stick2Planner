@@ -58,7 +58,7 @@ Latest release: **[GitHub Releases](https://github.com/MikeMequis1/Stick2Planner
 ## Tech stack
 
 - Flutter/Dart with an adaptive Material 3 interface.
-- Drift + SQLite, schema v13, migrations from v1 onwards.
+- Drift + SQLite, schema v14, migrations from v1 onwards.
 - Optional sync server in Dart/shelf + SQLite:
   [MikeMequis1/stick2server](https://github.com/MikeMequis1/stick2server).
 - Device tokens stored with `flutter_secure_storage`.

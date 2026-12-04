@@ -28,15 +28,31 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   static const _wideBreakpoint = 720.0;
 
+  final Map<AppSection, FocusNode> _sectionFocus = {
+    for (final section in AppSection.values)
+      section: FocusNode(debugLabel: 'section-${section.name}'),
+  };
+  late final List<Widget> _pages;
+  AppSection? _focusedSection;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _pages = [
+      AgendaPage(focusNode: _sectionFocus[AppSection.agenda]!),
+      InboxPage(focusNode: _sectionFocus[AppSection.inbox]!),
+      NotesPage(focusNode: _sectionFocus[AppSection.notes]!),
+      RoutinesPage(focusNode: _sectionFocus[AppSection.routines]!),
+    ];
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    for (final node in _sectionFocus.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -48,13 +64,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     scope.sync.handleAppResumed();
     scope.refreshNotifications();
   }
-
-  static const _pages = <Widget>[
-    AgendaPage(),
-    InboxPage(),
-    NotesPage(),
-    RoutinesPage(),
-  ];
 
   void _select(int index) {
     if (index >= AppSection.values.length) return;
@@ -156,6 +165,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       listenable: Listenable.merge([navigation, sync]),
       builder: (context, _) {
         final index = navigation.section.index;
+        final section = navigation.section;
+        if (_focusedSection != section) {
+          _focusedSection = section;
+          final node = _sectionFocus[section]!;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) node.requestFocus();
+          });
+        }
         final destinations = _railDestinations();
         final visual = _syncVisual(sync);
         return ShellShortcutScope(
@@ -187,6 +204,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               ? NavigationRailLabelType.none
                               : NavigationRailLabelType.all,
                           trailingAtBottom: true,
+                          // Janelas baixas não podem cortar os destinos nem os
+                          // atalhos de Configurações/Sync fixados no rodapé.
+                          scrollable: true,
                           destinations: destinations,
                           trailing: Padding(
                             padding: const EdgeInsets.only(bottom: 16),
@@ -259,7 +279,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 isShort || isCompact
                     ? FloatingActionButton.small(
                         key: const Key('add-post-it'),
-                        tooltip: AppStrings.newPostIt,
+                        tooltip: '${AppStrings.newPostIt} (Ctrl+N)',
                         onPressed: _openNewPostIt,
                         child: const Icon(Icons.add),
                       )
@@ -271,6 +291,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       ),
               AppSection.routines => FloatingActionButton.extended(
                 key: const Key('add-routine'),
+                tooltip: '${AppStrings.routineNew} (N)',
                 onPressed: _openNewRoutine,
                 icon: const Icon(Icons.add),
                 label: Text(AppStrings.routineNew),

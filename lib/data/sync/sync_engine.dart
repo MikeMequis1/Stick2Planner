@@ -11,6 +11,7 @@ import '../db/converters.dart';
 import '../sync/sync_apply.dart';
 import '../sync/sync_dataset.dart';
 import '../sync/sync_models.dart';
+import '../sync/pending_tombstones.dart';
 import '../sync/sync_outbox.dart';
 import '../sync/sync_payload.dart';
 import '../sync/sync_state_store.dart';
@@ -55,25 +56,44 @@ final class SyncEngine {
   /// as execuções ficam retidas na outbox sem invalidar o sync inteiro.
   final bool supportsRoutineExecutions;
 
-  /// Uma rodada completa: push, pull, conflitos e, se preciso, um reenvio.
+  /// Executa rodadas até esvaziar as mudanças suportadas da outbox.
+  ///
+  /// O lote máximo é [batchSize]; uma exclusão de 450 execuções, por exemplo,
+  /// exige várias requisições. O laço para quando não há mais mudanças
+  /// suportadas ou quando três rodadas consecutivas não fazem progresso.
   Future<SyncReport> run() async {
     final deviceId = await _state.ensureDeviceId();
     try {
       await _outbox.queueUnsyncedRoutines();
-      final first = await _runRound(deviceId, allowRetry: true);
-      var pushed = first.pushed;
-      var pulled = first.pulled;
-      var conflicts = first.conflicts;
-      var copies = first.copies;
-      var cursor = first.cursor;
+      var pushed = 0;
+      var pulled = 0;
+      var conflicts = 0;
+      var copies = 0;
+      var cursor = await _state.cursor();
+      var stalled = 0;
+      var firstRound = true;
 
-      if (first.retryNeeded) {
-        final second = await _runRound(deviceId, allowRetry: false);
-        pushed += second.pushed;
-        pulled += second.pulled;
-        conflicts += second.conflicts;
-        copies += second.copies;
-        cursor = second.cursor;
+      while (true) {
+        final pendingBefore = await _supportedPendingCount();
+        if (pendingBefore == 0 && !firstRound) break;
+
+        final round = await _runRound(deviceId, allowRetry: true);
+        firstRound = false;
+        pushed += round.pushed;
+        pulled += round.pulled;
+        conflicts += round.conflicts;
+        copies += round.copies;
+        cursor = round.cursor;
+
+        final pendingAfter = await _supportedPendingCount();
+        if (pendingAfter == 0) break;
+        if (pendingAfter >= pendingBefore && round.pushed == 0) {
+          if (!round.retryNeeded) break;
+          stalled++;
+          if (stalled >= 3) break;
+        } else {
+          stalled = 0;
+        }
       }
 
       final finishedAt = _now().toUtc();
@@ -91,6 +111,18 @@ final class SyncEngine {
       await _state.setLastError(error.toString());
       rethrow;
     }
+  }
+
+  Future<int> _supportedPendingCount() async {
+    final rows = await _db.select(_db.syncOutbox).get();
+    return rows.where((row) {
+      if (!supportsRoutines && row.entity == syncEntityRoutine) return false;
+      if (!supportsRoutineExecutions &&
+          row.entity == syncEntityRoutineExecution) {
+        return false;
+      }
+      return true;
+    }).length;
   }
 
   /// Envia o conjunto local completo e remove do servidor o que não existe
@@ -114,6 +146,21 @@ final class SyncEngine {
       await _db.transaction(() async {
         await _db.delete(_db.syncOutbox).go();
         await _db.delete(_db.syncRowStates).go();
+        for (final deletion in result.deletions) {
+          if (deletion.entity == syncEntityRoutineExecution) {
+            await _removeLocalExecution(deletion.entityId);
+          }
+          await _db
+              .into(_db.syncRowStates)
+              .insertOnConflictUpdate(
+                SyncRowStatesCompanion.insert(
+                  entity: deletion.entity,
+                  entityId: deletion.entityId,
+                  serverRev: deletion.rev,
+                  lastSyncedAt: dateTimeToStorage(finishedAt),
+                ),
+              );
+        }
         for (final entry in result.revs.entries) {
           final parts = entry.key.split('\u0000');
           if (parts.length != 2) continue;
@@ -152,6 +199,7 @@ final class SyncEngine {
     final snapshot = await _transport.snapshot();
     try {
       await _db.transaction(() async {
+        final pendingTombstones = await loadPendingTombstones(_db);
         await _db.delete(_db.syncOutbox).go();
         await _db.delete(_db.syncRowStates).go();
         await _db.delete(_db.postItHistoryEntries).go();
@@ -163,6 +211,9 @@ final class SyncEngine {
           await _db.delete(_db.routineCompletions).go();
           await _db.delete(_db.routineItems).go();
           await _db.delete(_db.routines).go();
+        }
+        if (supportsRoutineExecutions) {
+          await _db.delete(_db.routineExecutions).go();
         }
         await _state.setCursor(0);
 
@@ -185,7 +236,24 @@ final class SyncEngine {
                 await _apply.applyRoutine(change.payload, change.rev);
               }
               break;
+            case syncEntityRoutineExecution:
+              if (supportsRoutineExecutions) {
+                await _apply.applyRoutineExecution(
+                  change.payload,
+                  change.rev,
+                  deleted: change.deleted,
+                  entityId: change.entityId,
+                );
+              }
+              break;
           }
+        }
+
+        // "Manter remoto" substitui o estado local, mas não pode anular uma
+        // exclusão já confirmada localmente e ainda pendente de envio.
+        for (final tombstone in pendingTombstones) {
+          await applyLocalTombstone(_db, tombstone);
+          await restoreOutboxTombstone(_db, tombstone);
         }
         await _state.setCursor(snapshot.cursor);
       });
@@ -213,8 +281,12 @@ final class SyncEngine {
     final since = await _state.cursor();
     final pendingQuery = _db.select(_db.syncOutbox)
       ..orderBy([(table) => OrderingTerm(expression: table.updatedAt)]);
-    if (!supportsRoutines) {
-      pendingQuery.where((table) => table.entity.isNotIn([syncEntityRoutine]));
+    final unsupported = <String>[
+      if (!supportsRoutines) syncEntityRoutine,
+      if (!supportsRoutineExecutions) syncEntityRoutineExecution,
+    ];
+    if (unsupported.isNotEmpty) {
+      pendingQuery.where((table) => table.entity.isNotIn(unsupported));
     }
     final rows = await (pendingQuery..limit(batchSize * 5)).get();
     final supportedRows = [
@@ -326,6 +398,26 @@ final class SyncEngine {
           continue;
         }
 
+        if (conflict.entity == syncEntityRoutineExecution) {
+          final localPayload = _decode(row.payload);
+          final localDeleted = _isDeleted(row.entity, localPayload);
+          if (conflict.server.deleted) {
+            // Exclusão remota é terminal: remove o registro local mesmo que a
+            // cópia local tenha um horário mais novo.
+            await _deleteRow(row);
+            await _applyChange(conflict.server);
+            continue;
+          }
+          if (localDeleted) {
+            // Exclusão confirmada localmente não pode perder para uma
+            // atualização remota; realinha a revisão e tenta de novo.
+            await _removeLocalExecution(row.entityId);
+            await _setBaseRev(row, conflict.server.rev);
+            if (allowRetry) retryNeeded = true;
+            continue;
+          }
+        }
+
         final resolution = _resolve(row, conflict, deviceId);
         switch (resolution) {
           case _Resolution.identical:
@@ -413,6 +505,10 @@ final class SyncEngine {
     String deviceId,
   ) {
     final localPayload = _decode(row.payload);
+    if (row.entity == syncEntityRoutineExecution) {
+      if (conflict.server.deleted) return _Resolution.serverWins;
+      if (_isDeleted(row.entity, localPayload)) return _Resolution.keepLocal;
+    }
     final localCanonical = canonicalJsonEncode(localPayload);
     final serverCanonical = canonicalJsonEncode(conflict.server.payload);
     if (localCanonical == serverCanonical) return _Resolution.identical;
@@ -614,6 +710,12 @@ final class SyncEngine {
         );
   }
 
+  Future<void> _removeLocalExecution(String id) async {
+    await (_db.delete(
+      _db.routineExecutions,
+    )..where((table) => table.id.equals(id))).go();
+  }
+
   Future<void> _deleteRow(SyncOutboxRow row) async {
     await (_db.delete(_db.syncOutbox)..where(
           (table) =>
@@ -637,7 +739,12 @@ final class SyncEngine {
       case syncEntityRoutine:
         await _apply.applyRoutine(change.payload, change.rev);
       case syncEntityRoutineExecution:
-        await _apply.applyRoutineExecution(change.payload, change.rev);
+        await _apply.applyRoutineExecution(
+          change.payload,
+          change.rev,
+          deleted: change.deleted,
+          entityId: change.entityId,
+        );
       default:
         throw SyncException('entidade desconhecida ${change.entity}');
     }

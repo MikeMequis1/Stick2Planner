@@ -262,6 +262,12 @@ class RoutineReminders extends Table {
 class RoutineExecutions extends Table {
   TextColumn get id => text()();
   TextColumn get routineId => text()();
+
+  /// Snapshot do nome da rotina, gravado ao excluir mantendo o histórico.
+  TextColumn get routineName => text().nullable()();
+
+  /// Snapshot da atividade/intervalo na mesma operação.
+  TextColumn get targetTitle => text().nullable()();
   TextColumn get itemId => text().nullable()();
   TextColumn get intervalId => text().nullable()();
   TextColumn get reminderId => text().nullable()();

@@ -333,8 +333,33 @@ final class SyncApplyService {
 
   Future<void> applyRoutineExecution(
     Map<String, Object?> payload,
-    int rev,
-  ) async {
+    int rev, {
+    bool deleted = false,
+    String? entityId,
+  }) async {
+    final isDeleted = deleted || payload['deletedAt'] != null;
+    if (isDeleted) {
+      final id = payload['id'] is String ? payload['id'] as String : entityId;
+      final dedupeKey = payload['dedupeKey'] is String
+          ? payload['dedupeKey'] as String
+          : null;
+      if (id == null && dedupeKey == null) return;
+      await _db.transaction(() async {
+        await (_db.delete(_db.routineExecutions)..where(
+              (table) =>
+                  (id == null ? const Constant(false) : table.id.equals(id)) |
+                  (dedupeKey == null
+                      ? const Constant(false)
+                      : table.dedupeKey.equals(dedupeKey)),
+            ))
+            .go();
+        if (id != null) {
+          await _recordRev(syncEntityRoutineExecution, id, rev);
+        }
+      });
+      return;
+    }
+
     final execution = routineExecutionFromPayload(payload);
     await _db.transaction(() async {
       final byDedupe =
@@ -348,6 +373,8 @@ final class SyncApplyService {
               RoutineExecutionsCompanion(
                 id: Value(execution.id),
                 routineId: Value(execution.routineId),
+                routineName: Value(execution.routineName),
+                targetTitle: Value(execution.targetTitle),
                 itemId: Value(execution.itemId),
                 intervalId: Value(execution.intervalId),
                 reminderId: Value(execution.reminderId),
@@ -357,6 +384,16 @@ final class SyncApplyService {
                 dedupeKey: Value(execution.dedupeKey),
               ),
             );
+      } else if (execution.routineName != null ||
+          execution.targetTitle != null) {
+        await (_db.update(
+          _db.routineExecutions,
+        )..where((table) => table.dedupeKey.equals(execution.dedupeKey))).write(
+          RoutineExecutionsCompanion(
+            routineName: Value(execution.routineName ?? byDedupe.routineName),
+            targetTitle: Value(execution.targetTitle ?? byDedupe.targetTitle),
+          ),
+        );
       }
       await _recordRev(syncEntityRoutineExecution, execution.id, rev);
     });

@@ -451,6 +451,10 @@ class _SyncSectionState extends State<_SyncSection> {
     if (preflight.requiresChoice) {
       final chosen = await _askSyncMode(preflight);
       if (chosen == null || !mounted) return;
+      if (chosen == SyncMode.keepRemote && preflight.hasLocalChanges) {
+        final confirmed = await _confirmKeepRemote(sync.pendingCount);
+        if (confirmed != true || !mounted) return;
+      }
       mode = chosen;
     }
 
@@ -500,6 +504,16 @@ class _SyncSectionState extends State<_SyncSection> {
                 '${AppStrings.syncKeepRemote}: ${AppStrings.syncKeepRemoteHelp}',
                 style: Theme.of(dialogContext).textTheme.labelSmall,
               ),
+              if (preflight.hasLocalChanges) ...[
+                const SizedBox(height: 10),
+                Text(
+                  AppStrings.syncKeepRemotePendingWarning,
+                  style: Theme.of(dialogContext).textTheme.labelSmall?.copyWith(
+                    color: Theme.of(dialogContext).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -520,6 +534,28 @@ class _SyncSectionState extends State<_SyncSection> {
             onPressed: () =>
                 Navigator.of(dialogContext).pop(SyncMode.keepLocal),
             child: Text(AppStrings.syncKeepLocal),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _confirmKeepRemote(int pending) {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('sync-keep-remote-confirm'),
+        title: Text(AppStrings.syncKeepRemoteConfirmTitle),
+        content: Text(AppStrings.syncKeepRemoteConfirmBody(pending)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            key: const Key('sync-keep-remote-confirm-button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(AppStrings.syncKeepRemote),
           ),
         ],
       ),
@@ -842,12 +878,15 @@ class _BackupSectionState extends State<_BackupSection> {
         fileName: document.suggestedFileName,
         contents: document.toJsonString(),
       );
+      final tombstones = document.pendingTombstones.isEmpty
+          ? ''
+          : ' ${AppStrings.backupIncludedTombstones(document.pendingTombstones.length)}';
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             path == null
                 ? AppStrings.backupExportCanceled
-                : AppStrings.backupExportSuccess(path),
+                : '${AppStrings.backupExportSuccess(path)}$tombstones',
           ),
         ),
       );
@@ -900,6 +939,18 @@ class _BackupSectionState extends State<_BackupSection> {
               ),
               const SizedBox(height: 8),
               Text(AppStrings.backupImportWarning),
+              if (scope.sync.pendingCount > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  AppStrings.backupPendingChangesWarning(
+                    scope.sync.pendingCount,
+                  ),
+                  style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(dialogContext).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -923,13 +974,17 @@ class _BackupSectionState extends State<_BackupSection> {
       await scope.planner.refresh();
       await scope.notes.refresh();
       await scope.tags.refresh();
+      await scope.routines.refresh();
       await scope.settings.reload();
       if (!mounted) return;
+      final preserved = result.preservedTombstones == 0
+          ? ''
+          : ' ${AppStrings.backupImportedTombstones(result.preservedTombstones, result.importedTombstones)}';
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             '${AppStrings.backupImported(result.counts.postIts, result.counts.notes)} '
-            '${AppStrings.backupSnapshotCreated(result.snapshot.path)}',
+            '${AppStrings.backupSnapshotCreated(result.snapshot.path)}$preserved',
           ),
         ),
       );
@@ -948,12 +1003,28 @@ class _BackupSectionState extends State<_BackupSection> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(AppStrings.backupRestoreConfirmTitle),
-        content: Text(
-          AppStrings.backupRestoreConfirmBody(
-            DateFormats.fullDate(
-              DateOnly.fromDateTime(snapshot.createdAt.toLocal()),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              AppStrings.backupRestoreConfirmBody(
+                DateFormats.fullDate(
+                  DateOnly.fromDateTime(snapshot.createdAt.toLocal()),
+                ),
+              ),
             ),
-          ),
+            if (scope.sync.pendingCount > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                AppStrings.backupPendingChangesWarning(scope.sync.pendingCount),
+                style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(dialogContext).colorScheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
         ),
         actions: [
           TextButton(
@@ -976,15 +1047,16 @@ class _BackupSectionState extends State<_BackupSection> {
       await scope.planner.refresh();
       await scope.notes.refresh();
       await scope.tags.refresh();
+      await scope.routines.refresh();
       await scope.settings.reload();
       if (!mounted) return;
+      final preserved = result.preservedTombstones == 0
+          ? ''
+          : ' ${AppStrings.backupImportedTombstones(result.preservedTombstones, result.importedTombstones)}';
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            AppStrings.backupImported(
-              result.counts.postIts,
-              result.counts.notes,
-            ),
+            '${AppStrings.backupImported(result.counts.postIts, result.counts.notes)}$preserved',
           ),
         ),
       );

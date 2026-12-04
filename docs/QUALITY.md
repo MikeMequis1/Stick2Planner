@@ -4,8 +4,8 @@ This document records what is actually verified at the current state, what is
 only covered by automated tests, and what still needs manual confirmation. It is
 not a development log.
 
-State of this review: **2026-11-23**, app **0.10.5+23**, schema **v13**,
-Stick2Server **0.2.3**.
+State of this review: **2026-12-04**, app **0.11.0+24**, schema **v14**,
+Stick2Server **0.2.4**.
 
 ## 1. Validated scope
 
@@ -19,7 +19,8 @@ The following areas are implemented and have automated coverage:
   when an occurrence moves; recurring-TO-DO daily rollover.
 - Post-it types: task, event, recurring TO-DO and **Feito**; validation rules,
   states (`active`, `done`, `cancelled`) and detail actions.
-- Inbox: search, state filters, "no date", tag filters, sorting and access to
+- Inbox: search, state filters, "no date", tag filters, "Feats" and recurrence
+  filters, sorting, occurrence-aware rows for recurring series, and access to
   details/actions.
 - Tags: shared definitions, five tones, palette-derived colors, association from
   post-its and Inbox, sync and backup.
@@ -27,14 +28,16 @@ The following areas are implemented and have automated coverage:
   snapshots, provenance and live post-it links.
 - Routines: simple checklists; complete cards with sections/intervals/tasks;
   per-day completion; drag reordering; hold-to-delete; reminders; execution
-  history; dashboard.
+  history; dashboard; delete with keep/purge history choice and name snapshots.
 - Notifications: daily summary, post-it reminders and routine reminders on
   Android, including a completion action and a test notification.
 - Backup: canonical JSON, checksum, schema/version validation, transactional
-  import, pre-import snapshot and snapshot restore.
+  import, pre-import snapshot, snapshot restore, pending-tombstone export and
+  import, deduplication, v1 compatibility and routine revision preservation.
 - Sync: outbox, coalescing, push/pull, preflight counts, keep-local/keep-remote,
-  generic conflicts, routine three-way merge, tombstones, revocation and
-  compatibility with older servers.
+  generic conflicts, routine three-way merge, post-it tombstones, terminal
+  routine-execution deletion, batched deletion beyond 200 rows, real-HTTP
+  integration with two clients, revocation and compatibility with older servers.
 - Desktop: same schema and controllers, adaptive rail/bar, mouse drag,
   right-click menus, keyboard shortcuts, desktop dialogs and explicit delete.
 - Accessibility: semantic labels for days/post-its/actions, 24×24 dp resize
@@ -45,10 +48,11 @@ The following areas are implemented and have automated coverage:
 | Layer | What is exercised |
 | --- | --- |
 | Domain | `DateOnly`, calendar periods, recurrence expansion/clamping, validation, rollover, event bar layout, routine interval split/merge |
-| Database | repositories, transactions and rollback, foreign keys, in-memory connection, migrations v1 → v13 |
-| Backup | canonicalization, SHA-256 checksum, accepted schemas 4–13, round-trip, snapshots, failure handling |
-| Sync | outbox coalescing, engine push/pull, idempotency, conflicts, two-device convergence, tags, series segments, routine merge, execution dedupe |
-| UI/widgets | calendar modes, drag and resize, inbox, notes/editor/selection, routines, settings, backup, About, failure states |
+| Database | repositories, transactions and rollback, foreign keys, in-memory connection, migrations v1 → v14 |
+| Backup | canonicalization, SHA-256 checksum, format v1/v2, accepted schemas 4-14, round-trip, snapshots, pending-tombstone portability, dedupe/precedence, routine revisions, failure handling |
+| Sync | outbox coalescing, engine push/pull, idempotency, conflicts, two-device convergence, tags, series segments, routine merge, execution dedupe, replace semantics, 199/200/201/450/1000-row batches |
+| Integration | real Stick2Server process, two HTTP clients, online/offline deletion, restart, stale update, keep-history, restore and 450-row batch |
+| UI/widgets | calendar modes, drag and resize, inbox, notes/editor/selection, routines, routine editor, settings, backup, About, failure states |
 | Accessibility | labels and 1.3× text scale |
 | Load | 200 post-its rendered and navigated in month view |
 | Offline contract | internet permission only for optional sync; no foreground service or battery-exemption request |
@@ -67,11 +71,11 @@ The following areas are implemented and have automated coverage:
 
 ## 3. Current automated results
 
-Run on 2026-11-23 in this working tree:
+Run on 2026-12-03 in this working tree:
 
 ```text
 flutter analyze  → No issues found
-flutter test     → 381 tests passed
+flutter test     → 438 tests passed
 ```
 
 The suite includes regression coverage for the active-day highlight, the
@@ -86,9 +90,9 @@ prove rendering performance on low-end hardware, real notification delivery,
 camera/QR behavior, secure-storage behavior on every desktop keyring, or
 accessibility with TalkBack.
 
-Server-side validation was last recorded at Stick2Server 0.2.3: `dart analyze`
-clean and 20 tests passing, including recurring task series and execution
-history. It was not rerun for this documentation-only review.
+Server-side validation was re-run at Stick2Server 0.2.4: `dart analyze` clean
+and 21 tests passing, including recurring task series, execution history and
+terminal execution deletion.
 
 ## 4. Builds
 
@@ -96,15 +100,15 @@ Artifacts present in `dist/` at this review (not committed; `dist/` is ignored):
 
 | Target | Version | Artifact | Size |
 | --- | --- | --- | --- |
-| Android arm64 | 0.10.5 | `Stick2Planner-0.10.5-arm64.apk` | ~30.3 MB |
-| Android universal | 0.10.5 | `Stick2Planner-0.10.5-universal.apk` | ~84.1 MB |
-| Windows x64 | 0.10.5 | portable ZIP | ~15.4 MB |
-| Windows x64 | 0.10.5 | unsigned MSIX | ~15.5 MB |
+| Android arm64 | 0.11.0 | `Stick2Planner-0.11.0-arm64.apk` | ~30.4 MB |
+| Android universal | 0.11.0 | `Stick2Planner-0.11.0-universal.apk` | ~84.5 MB |
+| Windows x64 | 0.11.0 | portable ZIP | ~14.8 MB |
+| Windows x64 | 0.11.0 | unsigned MSIX | ~14.9 MB |
 | Linux x64 | 0.6.2 | tar.gz | ~12.0 MB |
 | Linux x64 | 0.6.2 | `.deb` | ~9.7 MB |
 | Linux x64 | 0.6.2 | AppImage | ~11.9 MB |
 
-The GitHub release `v0.10.5` contains the Android APKs and the Windows ZIP/MSIX.
+The GitHub release `v0.11.0` contains the Android APKs and the Windows ZIP/MSIX.
 Linux artifacts are not published in that release. The Linux artifacts above are
 older (0.6.2) and were built in WSL Ubuntu 26.04 with Flutter 3.47.9.
 
@@ -137,9 +141,11 @@ substitute for the remaining manual matrix.
 - A real Stick2Server deployment was used with a tablet and phone over
   Tailscale/LAN in the 0.2.x stage: pairing, HTTPS sync, revocation and
   cross-device convergence were exercised.
-- Later server versions (0.2.2/0.2.3) and routine/execution entities are covered
-  by automated two-device tests and server tests; a fresh manual cross-device
-  routine validation was not recorded.
+- Later server versions (0.2.2-0.2.4) and routine/execution entities are covered
+  by automated two-device tests and server tests. The HTTP integration suite
+  starts a real local server and two HTTP clients for deletion, restart, stale
+  update, keep-history, restore and batch scenarios; a fresh manual
+  cross-device validation on physical devices was not recorded.
 
 ### Desktop
 
@@ -171,6 +177,30 @@ substitute for the remaining manual matrix.
   required** until the user chooses.
 - Routine conflicts on the same element keep the server version and create a
   `[Conflict]` copy; they are not automatically resolved.
+- "Keep remote" and backup import discard unsent non-tombstone edits after an
+  explicit confirmation. Pending tombstones are preserved.
+- Restoring a backup that predates an already-synced deletion can show the
+  deleted record locally until the next successful sync pulls the server
+  tombstone. It is not re-uploaded as new data.
+- Backup format v2 carries pending tombstones. Older app versions that only
+  accept v1 reject the file as an unknown format; there is no downgrade path.
+- Restoring a v2 backup on another device carries only tombstones that were
+  still pending in the outbox at export time. Already acknowledged deletions
+  rely on the server tombstone instead.
+- Clients older than the terminal-deletion change can keep a stale execution
+  copy locally. Stick2Server 0.2.4 prevents that copy from being recreated
+  remotely, but the old app must be updated to hide it.
+- Routine execution deletion requires Stick2Server 0.2.4 for the terminal
+  guarantee; 0.2.3 accepts the tombstone but can be overwritten by an old client.
+- Only routine-execution deletion is terminal. Post-it, note, tag and routine
+  tombstones still use the generic conflict rule, so a genuinely newer server
+  update can win over an older local deletion. Portable backup tombstones are
+  not a substitute for that conflict policy.
+- A single pull returns at most 200 remote changes. The outbox push loop is
+  automatic and continues until empty, but a remote backlog larger than one pull
+  page may require another sync to receive the remaining pages.
+- Multiuser isolation does not exist: every paired device belongs to the same
+  server dataset.
 - Markdown links are rendered but do not open a browser.
 - A post-it accepts one live note link at a time.
 - Text snapshots use the raw Markdown selection, not a WYSIWYG selection.

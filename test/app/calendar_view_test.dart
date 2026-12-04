@@ -322,6 +322,40 @@ void main() {
     expect(dependencies.planner.postIts.single.id, 't1');
   });
 
+  testWidgets('selecionar a segunda semana não desloca a grade', (
+    tester,
+  ) async {
+    final dependencies = await pumpPlanner(
+      tester,
+      size: const Size(1280, 800),
+      landscapeMode: AgendaViewMode.twoWeeks,
+    );
+
+    expect(find.text('2 – 15 nov 2026'), findsOneWidget);
+    expect(find.byType(DayCell), findsNWidgets(14));
+
+    await tester.tap(find.byKey(const Key('day-2026-11-11')));
+    await tester.pumpAndSettle();
+
+    expect(dependencies.planner.selectedDate, DateOnly(2026, 11, 11));
+    expect(find.text('2 – 15 nov 2026'), findsOneWidget);
+    expect(find.byType(DayCell), findsNWidgets(14));
+
+    await tester.tap(find.byKey(const Key('calendar-next')));
+    await tester.pumpAndSettle();
+
+    expect(dependencies.planner.selectedDate, DateOnly(2026, 11, 25));
+    expect(find.text('16 – 29 nov 2026'), findsOneWidget);
+
+    // O mesmo avanço usado pelos atalhos de teclado parte da janela ancorada.
+    await tester.tap(find.byKey(const Key('day-2026-11-18')));
+    await tester.pumpAndSettle();
+    await dependencies.planner.previousPeriod(AgendaViewMode.twoWeeks);
+    await tester.pumpAndSettle();
+    expect(dependencies.planner.selectedDate, DateOnly(2026, 11, 4));
+    expect(find.text('2 – 15 nov 2026'), findsOneWidget);
+  });
+
   testWidgets('mês compacto mostra overflow e abre o dia completo', (
     tester,
   ) async {
@@ -649,6 +683,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(dependencies.planner.selectedDate, DateOnly(2026, 11, 9));
     expect(find.text('8 – 11 nov 2026'), findsOneWidget);
+
+    // Atalho de teclado usa a mesma janela ancorada da barra.
+    await dependencies.planner.nextPeriod(AgendaViewMode.fourDays);
+    await tester.pumpAndSettle();
+    expect(dependencies.planner.selectedDate, DateOnly(2026, 11, 13));
+    expect(find.text('12 – 15 nov 2026'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('calendar-today')));
     await tester.pumpAndSettle();

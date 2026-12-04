@@ -5,9 +5,11 @@ import 'package:stick2planner/core/date_only.dart';
 import 'package:stick2planner/data/db/app_database.dart';
 import 'package:stick2planner/data/repositories/drift_note_repository.dart';
 import 'package:stick2planner/data/repositories/drift_post_it_repository.dart';
+import 'package:stick2planner/data/repositories/drift_routine_repository.dart';
 import 'package:stick2planner/data/repositories/drift_settings_repository.dart';
 import 'package:stick2planner/domain/entities/note.dart';
 import 'package:stick2planner/domain/entities/post_it.dart';
+import 'package:stick2planner/domain/entities/routine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -124,11 +126,65 @@ void main() {
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
 
-    final snapshot = await DriftPostItRepository(
-      db,
-    ).findById('snapshot-legado');
+    final snapshot = await DriftPostItRepository(db)
+        .findById('snapshot-legado');
     expect(snapshot, isNotNull);
     expect(snapshot!.noteExcerpt, 'Conteúdo do trecho');
     expect(snapshot.sourceNoteId, isNull);
+  });
+
+  test('migra v13 para v14 sem perder execuções existentes', () async {
+    final tempDir = await Directory.systemTemp.createTemp('planner_migrate_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final file = File(p.join(tempDir.path, 'planner.sqlite'));
+
+    final current = AppDatabase(NativeDatabase(file));
+    final repository = DriftRoutineRepository(current);
+    final createdAt = DateTime.utc(2026, 11, 9, 8);
+    await repository.save(
+      Routine(
+        id: 'routine-1',
+        name: 'Hidratação',
+        weekdays: const {1},
+        items: const [
+          RoutineItem(
+            id: 'item-1',
+            routineId: 'routine-1',
+            title: 'Beber água',
+            position: 0,
+          ),
+        ],
+        createdAt: createdAt,
+        updatedAt: createdAt,
+      ),
+    );
+    await repository.recordExecution(
+      RoutineExecution(
+        id: 'exec-1',
+        routineId: 'routine-1',
+        itemId: 'item-1',
+        date: DateOnly(2026, 11, 9),
+        executedAt: createdAt,
+        origin: RoutineExecutionOrigin.app,
+        dedupeKey: 'item|item-1|2026-11-09|manual',
+      ),
+    );
+    await current.close();
+
+    final legacy = sqlite3.open(file.path);
+    legacy
+      ..execute('ALTER TABLE routine_executions DROP COLUMN routine_name')
+      ..execute('ALTER TABLE routine_executions DROP COLUMN target_title')
+      ..execute('PRAGMA user_version = 13');
+    legacy.close();
+
+    final migrated = AppDatabase(NativeDatabase(file));
+    addTearDown(migrated.close);
+    final executions = await DriftRoutineRepository(migrated).loadExecutions();
+
+    expect(executions, hasLength(1));
+    expect(executions.single.id, 'exec-1');
+    expect(executions.single.routineName, isNull);
+    expect(executions.single.targetTitle, isNull);
   });
 }

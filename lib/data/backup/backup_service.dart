@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
 
 import '../../core/app_info.dart';
+import '../../core/canonical_json.dart';
 import '../../core/date_only.dart';
 import '../../data/db/app_database.dart';
 import '../../domain/entities/note.dart';
@@ -13,6 +15,8 @@ import '../../domain/entities/tag.dart';
 import '../db/converters.dart';
 import '../mappers/mappers.dart';
 import '../repositories/drift_routine_repository.dart';
+import '../sync/pending_tombstones.dart';
+import '../sync/sync_payload.dart';
 import 'backup_document.dart';
 
 /// Snapshot local criado antes de uma importação.
@@ -29,10 +33,21 @@ final class BackupSnapshot {
 }
 
 final class BackupImportResult {
-  const BackupImportResult({required this.counts, required this.snapshot});
+  const BackupImportResult({
+    required this.counts,
+    required this.snapshot,
+    this.preservedTombstones = 0,
+    this.importedTombstones = 0,
+  });
 
   final BackupCounts counts;
   final BackupSnapshot snapshot;
+
+  /// Exclusões pendentes mantidas na outbox e reaplicadas após a restauração.
+  final int preservedTombstones;
+
+  /// Tombstones distintos recebidos do arquivo de backup.
+  final int importedTombstones;
 }
 
 /// Exportação, validação e restauração completas do banco local.
@@ -53,70 +68,78 @@ final class BackupService {
   final DateTime Function() _now;
   final String appVersion;
 
-  Future<BackupDocument> buildExport() async {
-    final postIts = await (_db.select(
-      _db.postIts,
-    )..orderBy([(table) => OrderingTerm(expression: table.id)])).get();
-    final notes = await (_db.select(
-      _db.notes,
-    )..orderBy([(table) => OrderingTerm(expression: table.id)])).get();
-    final noteLines =
-        await (_db.select(_db.noteLines)..orderBy([
-              (table) => OrderingTerm(expression: table.noteId),
-              (table) => OrderingTerm(expression: table.position),
-              (table) => OrderingTerm(expression: table.id),
-            ]))
-            .get();
-    final history =
-        await (_db.select(_db.postItHistoryEntries)..orderBy([
-              (table) => OrderingTerm(expression: table.createdAt),
-              (table) => OrderingTerm(expression: table.id),
-            ]))
-            .get();
-    final settings =
-        await (_db.select(_db.appSettings)
-              ..where((table) => table.key.like('planner.sync.%').not())
-              ..orderBy([(table) => OrderingTerm(expression: table.key)]))
-            .get();
-    final tags = await (_db.select(
-      _db.tags,
-    )..orderBy([(table) => OrderingTerm(expression: table.name)])).get();
-    final routines = await DriftRoutineRepository(_db).loadAll();
+  Future<BackupDocument> buildExport() {
+    return _db.transaction(() async {
+      final postIts = await (_db.select(
+        _db.postIts,
+      )..orderBy([(table) => OrderingTerm(expression: table.id)])).get();
+      final notes = await (_db.select(
+        _db.notes,
+      )..orderBy([(table) => OrderingTerm(expression: table.id)])).get();
+      final noteLines =
+          await (_db.select(_db.noteLines)..orderBy([
+                (table) => OrderingTerm(expression: table.noteId),
+                (table) => OrderingTerm(expression: table.position),
+                (table) => OrderingTerm(expression: table.id),
+              ]))
+              .get();
+      final history =
+          await (_db.select(_db.postItHistoryEntries)..orderBy([
+                (table) => OrderingTerm(expression: table.createdAt),
+                (table) => OrderingTerm(expression: table.id),
+              ]))
+              .get();
+      final settings =
+          await (_db.select(_db.appSettings)
+                ..where((table) => table.key.like('planner.sync.%').not())
+                ..orderBy([(table) => OrderingTerm(expression: table.key)]))
+              .get();
+      final tags = await (_db.select(
+        _db.tags,
+      )..orderBy([(table) => OrderingTerm(expression: table.name)])).get();
+      final routines = await DriftRoutineRepository(_db).loadAll();
+      final tombstones = await loadPendingTombstones(_db);
 
-    return BackupDocument(
-      schemaVersion: _db.schemaVersion,
-      appVersion: appVersion,
-      exportedAt: _now().toUtc(),
-      data: {
-        'postIts': [for (final row in postIts) _postItToJson(row)],
-        'notes': [for (final row in notes) _noteToJson(row)],
-        'noteLines': [for (final row in noteLines) _noteLineToJson(row)],
-        'history': [for (final row in history) _historyToJson(row)],
-        'tags': [for (final row in tags) _tagToJson(row)],
-        'routines': [for (final routine in routines) _routineToJson(routine)],
-        'routineExecutions': [
-          for (final row
-              in await (_db.select(_db.routineExecutions)..orderBy([
-                    (table) => OrderingTerm(expression: table.executedAt),
-                  ]))
-                  .get())
-            {
-              'id': row.id,
-              'routineId': row.routineId,
-              'itemId': row.itemId,
-              'intervalId': row.intervalId,
-              'reminderId': row.reminderId,
-              'date': row.date.toIso8601String(),
-              'executedAt': _iso(row.executedAt),
-              'origin': row.origin.name,
-              'dedupeKey': row.dedupeKey,
-            },
-        ],
-        'settings': [
-          for (final row in settings) {'key': row.key, 'value': row.value},
-        ],
-      },
-    );
+      return BackupDocument(
+        schemaVersion: _db.schemaVersion,
+        appVersion: appVersion,
+        exportedAt: _now().toUtc(),
+        data: {
+          'postIts': [for (final row in postIts) _postItToJson(row)],
+          'notes': [for (final row in notes) _noteToJson(row)],
+          'noteLines': [for (final row in noteLines) _noteLineToJson(row)],
+          'history': [for (final row in history) _historyToJson(row)],
+          'tags': [for (final row in tags) _tagToJson(row)],
+          'routines': [for (final routine in routines) _routineToJson(routine)],
+          'routineExecutions': [
+            for (final row
+                in await (_db.select(_db.routineExecutions)..orderBy([
+                      (table) => OrderingTerm(expression: table.executedAt),
+                    ]))
+                    .get())
+              {
+                'id': row.id,
+                'routineId': row.routineId,
+                'routineName': row.routineName,
+                'targetTitle': row.targetTitle,
+                'itemId': row.itemId,
+                'intervalId': row.intervalId,
+                'reminderId': row.reminderId,
+                'date': row.date.toIso8601String(),
+                'executedAt': _iso(row.executedAt),
+                'origin': row.origin.name,
+                'dedupeKey': row.dedupeKey,
+              },
+          ],
+          'settings': [
+            for (final row in settings) {'key': row.key, 'value': row.value},
+          ],
+          'pendingTombstones': [
+            for (final row in tombstones) _tombstoneToJson(row),
+          ],
+        },
+      );
+    });
   }
 
   Future<String> exportToJson() async => (await buildExport()).toJsonString();
@@ -127,9 +150,19 @@ final class BackupService {
 
     // Garante um snapshot válido antes de qualquer escrita destrutiva.
     final snapshot = await _createSnapshot();
+    late List<SyncOutboxRow> mergedTombstones;
 
     try {
       await _db.transaction(() async {
+        final localTombstones = await loadPendingTombstones(_db);
+        final routineStates = await (_db.select(
+          _db.syncRowStates,
+        )..where((table) => table.entity.equals(syncEntityRoutine))).get();
+        mergedTombstones = _mergeTombstones(
+          localTombstones,
+          document.pendingTombstones,
+        );
+
         await _db.delete(_db.postItHistoryEntries).go();
         await _db.delete(_db.postIts).go();
         await _db.delete(_db.noteLines).go();
@@ -395,6 +428,8 @@ final class BackupService {
                 RoutineExecutionsCompanion.insert(
                   id: _string(entry, 'id'),
                   routineId: _string(entry, 'routineId'),
+                  routineName: Value(_nullableString(entry, 'routineName')),
+                  targetTitle: Value(_nullableString(entry, 'targetTitle')),
                   itemId: Value(_nullableString(entry, 'itemId')),
                   intervalId: Value(_nullableString(entry, 'intervalId')),
                   reminderId: Value(_nullableString(entry, 'reminderId')),
@@ -405,6 +440,35 @@ final class BackupService {
                 ),
               );
         }
+
+        // Uma importação não pode apagar exclusões ainda não confirmadas.
+        // Reaplica os tombstones sobre o estado restaurado e os mantém na
+        // outbox com o mesmo changeId/baseRev/timestamp.
+        for (final tombstone in mergedTombstones) {
+          await applyLocalTombstone(_db, tombstone);
+          await restoreOutboxTombstone(_db, tombstone);
+        }
+
+        // Mantém a revisão de rotinas já sincronizadas. Sem isso, a próxima
+        // sincronização trataria uma rotina restaurada como nova e poderia
+        // recriá-la no servidor ou gerar uma cópia de conflito.
+        for (final state in routineStates) {
+          final routine =
+              await (_db.select(_db.routines)
+                    ..where((table) => table.id.equals(state.entityId)))
+                  .getSingleOrNull();
+          if (routine == null) continue;
+          await _db
+              .into(_db.syncRowStates)
+              .insertOnConflictUpdate(
+                SyncRowStatesCompanion.insert(
+                  entity: state.entity,
+                  entityId: state.entityId,
+                  serverRev: state.serverRev,
+                  lastSyncedAt: state.lastSyncedAt,
+                ),
+              );
+        }
       });
     } on BackupException {
       rethrow;
@@ -412,7 +476,13 @@ final class BackupService {
       throw BackupException(BackupErrorCode.ioError, error.toString());
     }
 
-    return BackupImportResult(counts: document.counts, snapshot: snapshot);
+    return BackupImportResult(
+      counts: document.counts,
+      snapshot: snapshot,
+      preservedTombstones: mergedTombstones.length,
+      importedTombstones: _distinctTombstoneKeys(document.pendingTombstones)
+          .length,
+    );
   }
 
   Future<List<BackupSnapshot>> listSnapshots() async {
@@ -510,6 +580,94 @@ final class BackupService {
     } on FileSystemException {
       // Snapshot antigo já removido ou inacessível.
     }
+  }
+
+  List<SyncOutboxRow> _mergeTombstones(
+    List<SyncOutboxRow> local,
+    List<BackupPendingTombstone> incoming,
+  ) {
+    final merged = <String, SyncOutboxRow>{
+      for (final row in local) _tombstoneKey(row.entity, row.entityId): row,
+    };
+    for (final entry in incoming) {
+      final candidate = SyncOutboxRow(
+        entity: entry.entity,
+        entityId: entry.entityId,
+        payload: canonicalJsonEncode(entry.payload),
+        baseRev: entry.baseRev,
+        changeId: entry.changeId,
+        updatedAt: entry.updatedAt.toUtc().millisecondsSinceEpoch,
+        attempts: entry.attempts,
+        lastError: entry.lastError,
+      );
+      final key = _tombstoneKey(candidate.entity, candidate.entityId);
+      final current = merged[key];
+      merged[key] = current == null
+          ? candidate
+          : _preferTombstone(current, candidate);
+    }
+    return merged.values.toList()..sort((a, b) {
+      final byEntity = a.entity.compareTo(b.entity);
+      if (byEntity != 0) return byEntity;
+      return a.entityId.compareTo(b.entityId);
+    });
+  }
+
+  SyncOutboxRow _preferTombstone(SyncOutboxRow a, SyncOutboxRow b) {
+    final sameChange = a.changeId == b.changeId;
+    if (sameChange && a.payload != b.payload) {
+      throw BackupException(
+        BackupErrorCode.invalidData,
+        'changeId ${a.changeId} com payloads divergentes',
+      );
+    }
+    if (a.baseRev != b.baseRev) {
+      return a.baseRev > b.baseRev ? a : b;
+    }
+    if (a.updatedAt != b.updatedAt) {
+      return a.updatedAt > b.updatedAt ? a : b;
+    }
+    if (a.payload == b.payload) {
+      // Mesmo estado terminal; preserva a identidade local e os metadados
+      // mais completos.
+      return SyncOutboxRow(
+        entity: a.entity,
+        entityId: a.entityId,
+        payload: a.payload,
+        baseRev: a.baseRev,
+        changeId: a.changeId,
+        updatedAt: a.updatedAt,
+        attempts: a.attempts > b.attempts ? a.attempts : b.attempts,
+        lastError: a.lastError ?? b.lastError,
+      );
+    }
+    throw BackupException(
+      BackupErrorCode.invalidData,
+      'tombstones conflitantes para ${a.entity}/${a.entityId}',
+    );
+  }
+
+  Set<String> _distinctTombstoneKeys(List<BackupPendingTombstone> entries) => {
+    for (final entry in entries) _tombstoneKey(entry.entity, entry.entityId),
+  };
+
+  static String _tombstoneKey(String entity, String entityId) =>
+      '$entity\u0000$entityId';
+
+  Map<String, Object?> _tombstoneToJson(SyncOutboxRow row) {
+    final decoded = jsonDecode(row.payload);
+    return {
+      'entity': row.entity,
+      'entityId': row.entityId,
+      'payload': decoded is Map<String, Object?>
+          ? decoded
+          : Map<String, Object?>.from(decoded as Map),
+      'baseRev': row.baseRev,
+      'changeId': row.changeId,
+      'updatedAt': _iso(row.updatedAt),
+      'attempts': row.attempts,
+      'lastError': row.lastError,
+    };
   }
 
   Map<String, Object?> _postItToJson(PostItRow row) => {

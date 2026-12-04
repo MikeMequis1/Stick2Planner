@@ -6679,6 +6679,28 @@ class $RoutineExecutionsTable extends RoutineExecutions
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _routineNameMeta = const VerificationMeta(
+    'routineName',
+  );
+  @override
+  late final GeneratedColumn<String> routineName = GeneratedColumn<String>(
+    'routine_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _targetTitleMeta = const VerificationMeta(
+    'targetTitle',
+  );
+  @override
+  late final GeneratedColumn<String> targetTitle = GeneratedColumn<String>(
+    'target_title',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _itemIdMeta = const VerificationMeta('itemId');
   @override
   late final GeneratedColumn<String> itemId = GeneratedColumn<String>(
@@ -6757,6 +6779,8 @@ class $RoutineExecutionsTable extends RoutineExecutions
   List<GeneratedColumn> get $columns => [
     id,
     routineId,
+    routineName,
+    targetTitle,
     itemId,
     intervalId,
     reminderId,
@@ -6789,6 +6813,24 @@ class $RoutineExecutionsTable extends RoutineExecutions
       );
     } else if (isInserting) {
       context.missing(_routineIdMeta);
+    }
+    if (data.containsKey('routine_name')) {
+      context.handle(
+        _routineNameMeta,
+        routineName.isAcceptableOrUnknown(
+          data['routine_name']!,
+          _routineNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_title')) {
+      context.handle(
+        _targetTitleMeta,
+        targetTitle.isAcceptableOrUnknown(
+          data['target_title']!,
+          _targetTitleMeta,
+        ),
+      );
     }
     if (data.containsKey('item_id')) {
       context.handle(
@@ -6841,6 +6883,14 @@ class $RoutineExecutionsTable extends RoutineExecutions
         DriftSqlType.string,
         data['${effectivePrefix}routine_id'],
       )!,
+      routineName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}routine_name'],
+      ),
+      targetTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_title'],
+      ),
       itemId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}item_id'],
@@ -6893,6 +6943,12 @@ class RoutineExecutionRow extends DataClass
     implements Insertable<RoutineExecutionRow> {
   final String id;
   final String routineId;
+
+  /// Snapshot do nome da rotina, gravado ao excluir mantendo o histórico.
+  final String? routineName;
+
+  /// Snapshot da atividade/intervalo na mesma operação.
+  final String? targetTitle;
   final String? itemId;
   final String? intervalId;
   final String? reminderId;
@@ -6903,6 +6959,8 @@ class RoutineExecutionRow extends DataClass
   const RoutineExecutionRow({
     required this.id,
     required this.routineId,
+    this.routineName,
+    this.targetTitle,
     this.itemId,
     this.intervalId,
     this.reminderId,
@@ -6916,6 +6974,12 @@ class RoutineExecutionRow extends DataClass
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['routine_id'] = Variable<String>(routineId);
+    if (!nullToAbsent || routineName != null) {
+      map['routine_name'] = Variable<String>(routineName);
+    }
+    if (!nullToAbsent || targetTitle != null) {
+      map['target_title'] = Variable<String>(targetTitle);
+    }
     if (!nullToAbsent || itemId != null) {
       map['item_id'] = Variable<String>(itemId);
     }
@@ -6944,6 +7008,12 @@ class RoutineExecutionRow extends DataClass
     return RoutineExecutionsCompanion(
       id: Value(id),
       routineId: Value(routineId),
+      routineName: routineName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(routineName),
+      targetTitle: targetTitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetTitle),
       itemId: itemId == null && nullToAbsent
           ? const Value.absent()
           : Value(itemId),
@@ -6968,6 +7038,8 @@ class RoutineExecutionRow extends DataClass
     return RoutineExecutionRow(
       id: serializer.fromJson<String>(json['id']),
       routineId: serializer.fromJson<String>(json['routineId']),
+      routineName: serializer.fromJson<String?>(json['routineName']),
+      targetTitle: serializer.fromJson<String?>(json['targetTitle']),
       itemId: serializer.fromJson<String?>(json['itemId']),
       intervalId: serializer.fromJson<String?>(json['intervalId']),
       reminderId: serializer.fromJson<String?>(json['reminderId']),
@@ -6985,6 +7057,8 @@ class RoutineExecutionRow extends DataClass
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'routineId': serializer.toJson<String>(routineId),
+      'routineName': serializer.toJson<String?>(routineName),
+      'targetTitle': serializer.toJson<String?>(targetTitle),
       'itemId': serializer.toJson<String?>(itemId),
       'intervalId': serializer.toJson<String?>(intervalId),
       'reminderId': serializer.toJson<String?>(reminderId),
@@ -7000,6 +7074,8 @@ class RoutineExecutionRow extends DataClass
   RoutineExecutionRow copyWith({
     String? id,
     String? routineId,
+    Value<String?> routineName = const Value.absent(),
+    Value<String?> targetTitle = const Value.absent(),
     Value<String?> itemId = const Value.absent(),
     Value<String?> intervalId = const Value.absent(),
     Value<String?> reminderId = const Value.absent(),
@@ -7010,6 +7086,8 @@ class RoutineExecutionRow extends DataClass
   }) => RoutineExecutionRow(
     id: id ?? this.id,
     routineId: routineId ?? this.routineId,
+    routineName: routineName.present ? routineName.value : this.routineName,
+    targetTitle: targetTitle.present ? targetTitle.value : this.targetTitle,
     itemId: itemId.present ? itemId.value : this.itemId,
     intervalId: intervalId.present ? intervalId.value : this.intervalId,
     reminderId: reminderId.present ? reminderId.value : this.reminderId,
@@ -7022,6 +7100,12 @@ class RoutineExecutionRow extends DataClass
     return RoutineExecutionRow(
       id: data.id.present ? data.id.value : this.id,
       routineId: data.routineId.present ? data.routineId.value : this.routineId,
+      routineName: data.routineName.present
+          ? data.routineName.value
+          : this.routineName,
+      targetTitle: data.targetTitle.present
+          ? data.targetTitle.value
+          : this.targetTitle,
       itemId: data.itemId.present ? data.itemId.value : this.itemId,
       intervalId: data.intervalId.present
           ? data.intervalId.value
@@ -7043,6 +7127,8 @@ class RoutineExecutionRow extends DataClass
     return (StringBuffer('RoutineExecutionRow(')
           ..write('id: $id, ')
           ..write('routineId: $routineId, ')
+          ..write('routineName: $routineName, ')
+          ..write('targetTitle: $targetTitle, ')
           ..write('itemId: $itemId, ')
           ..write('intervalId: $intervalId, ')
           ..write('reminderId: $reminderId, ')
@@ -7058,6 +7144,8 @@ class RoutineExecutionRow extends DataClass
   int get hashCode => Object.hash(
     id,
     routineId,
+    routineName,
+    targetTitle,
     itemId,
     intervalId,
     reminderId,
@@ -7072,6 +7160,8 @@ class RoutineExecutionRow extends DataClass
       (other is RoutineExecutionRow &&
           other.id == this.id &&
           other.routineId == this.routineId &&
+          other.routineName == this.routineName &&
+          other.targetTitle == this.targetTitle &&
           other.itemId == this.itemId &&
           other.intervalId == this.intervalId &&
           other.reminderId == this.reminderId &&
@@ -7084,6 +7174,8 @@ class RoutineExecutionRow extends DataClass
 class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
   final Value<String> id;
   final Value<String> routineId;
+  final Value<String?> routineName;
+  final Value<String?> targetTitle;
   final Value<String?> itemId;
   final Value<String?> intervalId;
   final Value<String?> reminderId;
@@ -7095,6 +7187,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
   const RoutineExecutionsCompanion({
     this.id = const Value.absent(),
     this.routineId = const Value.absent(),
+    this.routineName = const Value.absent(),
+    this.targetTitle = const Value.absent(),
     this.itemId = const Value.absent(),
     this.intervalId = const Value.absent(),
     this.reminderId = const Value.absent(),
@@ -7107,6 +7201,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
   RoutineExecutionsCompanion.insert({
     required String id,
     required String routineId,
+    this.routineName = const Value.absent(),
+    this.targetTitle = const Value.absent(),
     this.itemId = const Value.absent(),
     this.intervalId = const Value.absent(),
     this.reminderId = const Value.absent(),
@@ -7124,6 +7220,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
   static Insertable<RoutineExecutionRow> custom({
     Expression<String>? id,
     Expression<String>? routineId,
+    Expression<String>? routineName,
+    Expression<String>? targetTitle,
     Expression<String>? itemId,
     Expression<String>? intervalId,
     Expression<String>? reminderId,
@@ -7136,6 +7234,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (routineId != null) 'routine_id': routineId,
+      if (routineName != null) 'routine_name': routineName,
+      if (targetTitle != null) 'target_title': targetTitle,
       if (itemId != null) 'item_id': itemId,
       if (intervalId != null) 'interval_id': intervalId,
       if (reminderId != null) 'reminder_id': reminderId,
@@ -7150,6 +7250,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
   RoutineExecutionsCompanion copyWith({
     Value<String>? id,
     Value<String>? routineId,
+    Value<String?>? routineName,
+    Value<String?>? targetTitle,
     Value<String?>? itemId,
     Value<String?>? intervalId,
     Value<String?>? reminderId,
@@ -7162,6 +7264,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
     return RoutineExecutionsCompanion(
       id: id ?? this.id,
       routineId: routineId ?? this.routineId,
+      routineName: routineName ?? this.routineName,
+      targetTitle: targetTitle ?? this.targetTitle,
       itemId: itemId ?? this.itemId,
       intervalId: intervalId ?? this.intervalId,
       reminderId: reminderId ?? this.reminderId,
@@ -7181,6 +7285,12 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
     }
     if (routineId.present) {
       map['routine_id'] = Variable<String>(routineId.value);
+    }
+    if (routineName.present) {
+      map['routine_name'] = Variable<String>(routineName.value);
+    }
+    if (targetTitle.present) {
+      map['target_title'] = Variable<String>(targetTitle.value);
     }
     if (itemId.present) {
       map['item_id'] = Variable<String>(itemId.value);
@@ -7218,6 +7328,8 @@ class RoutineExecutionsCompanion extends UpdateCompanion<RoutineExecutionRow> {
     return (StringBuffer('RoutineExecutionsCompanion(')
           ..write('id: $id, ')
           ..write('routineId: $routineId, ')
+          ..write('routineName: $routineName, ')
+          ..write('targetTitle: $targetTitle, ')
           ..write('itemId: $itemId, ')
           ..write('intervalId: $intervalId, ')
           ..write('reminderId: $reminderId, ')
@@ -13965,6 +14077,8 @@ typedef $$RoutineExecutionsTableCreateCompanionBuilder =
     RoutineExecutionsCompanion Function({
       required String id,
       required String routineId,
+      Value<String?> routineName,
+      Value<String?> targetTitle,
       Value<String?> itemId,
       Value<String?> intervalId,
       Value<String?> reminderId,
@@ -13978,6 +14092,8 @@ typedef $$RoutineExecutionsTableUpdateCompanionBuilder =
     RoutineExecutionsCompanion Function({
       Value<String> id,
       Value<String> routineId,
+      Value<String?> routineName,
+      Value<String?> targetTitle,
       Value<String?> itemId,
       Value<String?> intervalId,
       Value<String?> reminderId,
@@ -14004,6 +14120,16 @@ class $$RoutineExecutionsTableFilterComposer
 
   ColumnFilters<String> get routineId => $composableBuilder(
     column: $table.routineId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get routineName => $composableBuilder(
+    column: $table.routineName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetTitle => $composableBuilder(
+    column: $table.targetTitle,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -14068,6 +14194,16 @@ class $$RoutineExecutionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get routineName => $composableBuilder(
+    column: $table.routineName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetTitle => $composableBuilder(
+    column: $table.targetTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get itemId => $composableBuilder(
     column: $table.itemId,
     builder: (column) => ColumnOrderings(column),
@@ -14118,6 +14254,16 @@ class $$RoutineExecutionsTableAnnotationComposer
 
   GeneratedColumn<String> get routineId =>
       $composableBuilder(column: $table.routineId, builder: (column) => column);
+
+  GeneratedColumn<String> get routineName => $composableBuilder(
+    column: $table.routineName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetTitle => $composableBuilder(
+    column: $table.targetTitle,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get itemId =>
       $composableBuilder(column: $table.itemId, builder: (column) => column);
@@ -14189,6 +14335,8 @@ class $$RoutineExecutionsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> routineId = const Value.absent(),
+                Value<String?> routineName = const Value.absent(),
+                Value<String?> targetTitle = const Value.absent(),
                 Value<String?> itemId = const Value.absent(),
                 Value<String?> intervalId = const Value.absent(),
                 Value<String?> reminderId = const Value.absent(),
@@ -14200,6 +14348,8 @@ class $$RoutineExecutionsTableTableManager
               }) => RoutineExecutionsCompanion(
                 id: id,
                 routineId: routineId,
+                routineName: routineName,
+                targetTitle: targetTitle,
                 itemId: itemId,
                 intervalId: intervalId,
                 reminderId: reminderId,
@@ -14213,6 +14363,8 @@ class $$RoutineExecutionsTableTableManager
               ({
                 required String id,
                 required String routineId,
+                Value<String?> routineName = const Value.absent(),
+                Value<String?> targetTitle = const Value.absent(),
                 Value<String?> itemId = const Value.absent(),
                 Value<String?> intervalId = const Value.absent(),
                 Value<String?> reminderId = const Value.absent(),
@@ -14224,6 +14376,8 @@ class $$RoutineExecutionsTableTableManager
               }) => RoutineExecutionsCompanion.insert(
                 id: id,
                 routineId: routineId,
+                routineName: routineName,
+                targetTitle: targetTitle,
                 itemId: itemId,
                 intervalId: intervalId,
                 reminderId: reminderId,

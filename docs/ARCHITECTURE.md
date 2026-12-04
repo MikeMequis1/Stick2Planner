@@ -150,9 +150,11 @@ codegen being run first.
 | Routine operations | `routine_reminders`, `routine_executions` | Reminder configuration and append-only execution log. |
 | Sync | `sync_outbox`, `sync_row_states`, `sync_bases`, `sync_states` | Pending changes, applied revisions, merge bases and device/server state. |
 
-The sync tables are local metadata. They are not exported in JSON backups; a
-backup import clears the outbox, row states and merge bases while preserving the
-device ID and server configuration.
+The sync tables are local metadata. They are not exported in JSON backups. A
+backup import clears ordinary queues, row states and merge bases, but preserves
+pending tombstones and the revisions of restored routines. This keeps a pending
+deletion alive and prevents a restored routine from being treated as a brand-new
+record. Device ID and server configuration are preserved.
 
 ## 6. Conceptual data model
 
@@ -236,8 +238,21 @@ Rules that matter for maintenance:
   checkbox state. `dedupeKey` prevents duplicate manual toggles or repeated
   notification actions. It has no foreign key to routines or activities, so
   deleting a routine does not erase its history.
+- Deleting a routine that has executions asks whether to keep or purge the
+  history. Keeping it writes `routineName` and `targetTitle` snapshots into the
+  execution rows before the routine/activities are removed, so the dashboard
+  never depends on an orphan UUID. Purging deletes only that routine's rows.
 - Reminders live in `routine_reminders` and travel inside the atomic routine
   payload. Notification IDs are derived locally and are not synchronized.
+- `RoutineEditorPage` organizes the form in four cards: identification, weekly
+  schedule, organization (mode, periods, activities) and reminders. The mode is
+  fixed after creation; simple and complete keep their existing domain behavior.
+  The editor keeps a JSON snapshot of the draft to detect unsaved changes and
+  routes cancel, app-bar back and Android back through the same discard dialog.
+  Weekday presets only replace the selected days; individual chips stay editable.
+  Reminders are edited in `RoutineRemindersPage`, which only accepts an already
+  saved routine. The save/cancel bar is a bottom `bottomNavigationBar` with
+  intrinsic height so the form body keeps the remaining viewport and scrolls.
 
 ### Dates and identity
 
@@ -260,8 +275,10 @@ Five view modes exist, with orientation-specific sets:
 
 The selected date is the anchor. Previous/next moves the selection by one period
 (1, 4, 7 or 14 days; month preserves and clamps the day). The 4-day window starts
-at the selected date and stays anchored when another visible day is tapped.
-Changing mode or orientation does not change data.
+at the selected date and the 2-week window keeps its Monday start; both stay
+anchored when another visible day is tapped. The anchors live in
+`PlannerController`, so toolbar, swipe and keyboard period navigation advance
+the same window. Changing mode or orientation does not change data.
 
 Recurrence is a property of a series, not only of events:
 
@@ -300,6 +317,10 @@ Other calendar interaction rules that still matter:
 - Dragging near the grid edge does not auto-scroll. **Move to date…** is the
   deliberate fallback, avoiding accidental moves while the finger is near the
   boundary.
+- The Inbox does not read only the series status. A recurring series is shown as
+  its resolved occurrences plus the next pending one, each with its own status
+  and actions. State filters, the "Feats" filter and the real-recurrence filter
+  combine with tags, search and sorting.
 - Opening a post-it from a note or the Inbox uses its UUID and opens the existing
   record. A missing UUID shows a warning instead of creating a copy.
 - On narrow screens the create action moves to the AppBar in Agenda/Inbox; on
@@ -342,9 +363,11 @@ are:
   IDs. Independent edits to different cards, intervals, fields or dates merge
   into one payload and are re-sent. A genuine same-element conflict keeps the
   server version and creates a local `[Conflict]` copy.
+- Routine-execution deletion uses a tombstone in the same outbox. The server
+  treats it as terminal, so a stale client cannot recreate the execution.
 - Older servers are handled explicitly: below 0.2.2 routine changes stay in the
   outbox; below 0.2.3 execution history stays in the outbox. The rest of sync
-  continues.
+  continues. 0.2.4 adds terminal protection and `deletions` on replace.
 
 Why the server stores opaque payloads: the app owns domain semantics, and adding
 fields (tags, recurrence, routine cards, reminders) does not require a server
@@ -353,17 +376,32 @@ content; the app must remain backwards compatible with older payloads.
 
 ## 10. Backup and restore
 
-- Format: JSON with `format: "stick2planner-backup"`, `formatVersion: 1`,
+- Format: JSON with `format: "stick2planner-backup"`, `formatVersion: 2`,
   `schemaVersion`, app version, export time, counts and a SHA-256 checksum over
-  canonical JSON.
+  canonical JSON. v1 backups remain importable; a missing `formatVersion` is
+  treated as v1.
+- v2 adds `data.pendingTombstones`: pending deletion rows with `entity`,
+  `entityId`, the canonical deletion payload, `baseRev`, `changeId`,
+  `updatedAt`, `attempts` and `lastError`. Only tombstones are exported; ordinary
+  pending updates stay out of the backup.
+- The checksum covers the tombstone list because it lives inside `data`.
 - Canonicalization: ordered keys, integer-only numbers, deterministic list
   ordering.
-- Accepted schema versions: 4 through 13.
+- Accepted schema versions: 4 through 14.
 - The export includes post-its, notes, lines, history, tags, routines, routine
   executions, settings and tombstones. Credentials and `planner.sync.*`
   settings are excluded.
 - Import replaces all user data in one transaction after creating and verifying
   an automatic snapshot. The last five pre-import snapshots are retained.
+- Before clearing the queue, import captures local tombstones. After restoring
+  the backup it deletes those entities again and re-enqueues the same
+  `changeId`, `baseRev` and timestamp. A pending deletion therefore survives a
+  restore followed by an app restart.
+- Routine row revisions are preserved when the restored routine still exists.
+  Without that, the next sync would treat the routine as new and could recreate
+  it on the server.
+- Non-tombstone pending edits are still discarded by the destructive replace
+  semantics. The import confirmation warns when such changes exist.
 - External formats (CalDAV/iCalendar) are not part of the backup.
 
 ## 11. Platform strategy
@@ -387,6 +425,11 @@ Desktop-specific UI:
 - dialogs capped at 640 logical px and bottom sheets at 720 logical px;
 - immediate mouse dragging, right-click context menus, `Ctrl+S`/`Ctrl+Enter`
   save, `Esc` cancel, explicit delete actions, and shell shortcuts;
+- contextual keyboard navigation: one section `FocusNode` per page, arrows to
+  move a visible selection, `Enter` to open, `E` to edit, `Space` to
+  complete/reopen, `Delete` to delete with the existing confirmation, `Esc` to
+  clear, and `Shift+F10`/Menu for the existing context menu. Single keys are
+  ignored while an `EditableText` has focus;
 - no hold-to-delete on desktop lists.
 
 The Windows runner intentionally keeps the legacy `com.example` company metadata

@@ -31,4 +31,23 @@ void main() {
     expect(conflict.server.updatedAt, DateTime.utc(1970, 1, 1, 0, 0, 1));
     expect(conflict.server.payload['name'], 'Casa');
   });
+
+  test('replace devolve execuções protegidas como deleções', () {
+    final result = SyncReplaceResult.fromJson({
+      'entities': [
+        {'entity': 'routine', 'entityId': 'r1', 'rev': 2},
+      ],
+      'deletions': [
+        {'entity': 'routineExecution', 'entityId': 'exec-1', 'rev': 4},
+      ],
+      'cursor': 9,
+    });
+
+    expect(result.revs['routine\u0000r1'], 2);
+    expect(result.deletions.single.entity, 'routineExecution');
+    expect(result.deletions.single.entityId, 'exec-1');
+    expect(result.deletions.single.rev, 4);
+    expect(result.deletions.single.deleted, isTrue);
+    expect(result.cursor, 9);
+  });
 }

@@ -90,6 +90,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('exclusão com histórico oferece manter ou apagar', (
+    tester,
+  ) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    final routine = await dependencies.routines.saveRoutine(
+      name: 'Rotina com histórico',
+      weekdays: {1},
+      items: const [RoutineItemInput(title: 'Atividade')],
+    );
+    await dependencies.routines.toggleCompletion(
+      routine.items.single,
+      DateOnly(2026, 11, 9),
+    );
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text(AppStrings.routines),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(Key('routine-menu-${routine.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.delete));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('routine-delete-keep-history')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('routine-delete-purge-history')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('routine-delete-keep-history')));
+    await tester.pumpAndSettle();
+
+    expect(dependencies.routines.routines, isEmpty);
+    expect(dependencies.routines.executions, hasLength(1));
+    expect(
+      dependencies.routines.executions.single.routineName,
+      contains('Rotina'),
+    );
+  });
+
   testWidgets('cria rotina completa com card vazio', (tester) async {
     final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
     await dependencies.initialize();
@@ -111,6 +163,10 @@ void main() {
       find.byKey(const Key('routine-name')),
       'Rotina completa',
     );
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('routine-mode')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(AppStrings.routineComplete));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('routine-add-section')));
@@ -388,4 +444,232 @@ void main() {
       ['Segunda', 'Primeira'],
     );
   });
+
+  testWidgets('edição carrega os valores salvos', (tester) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    final routine = await dependencies.routines.saveRoutine(
+      name: 'Rotina antiga',
+      weekdays: {1},
+      items: const [RoutineItemInput(title: 'Ler')],
+    );
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text(AppStrings.routines),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('routine-menu-${routine.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.edit));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rotina antiga'), findsOneWidget);
+    expect(find.text('Ler'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('routine-name')),
+      'Rotina nova',
+    );
+    await tester.tap(find.byKey(const Key('routine-save')));
+    await tester.pumpAndSettle();
+
+    expect(dependencies.routines.routines.single.id, routine.id);
+    expect(dependencies.routines.routines.single.name, 'Rotina nova');
+  });
+
+  testWidgets('formato controla os campos condicionais', (tester) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await _openNewRoutine(tester);
+
+    expect(find.byKey(const Key('routine-add-item')), findsOneWidget);
+    expect(find.byKey(const Key('routine-add-section')), findsNothing);
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('routine-mode')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.routineComplete));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('routine-add-section')), findsOneWidget);
+    expect(find.byKey(const Key('routine-add-item')), findsNothing);
+  });
+
+  testWidgets('presets de dias aceitam ajuste individual', (tester) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await _openNewRoutine(tester);
+
+    await tester.enterText(
+      find.byKey(const Key('routine-name')),
+      'Rotina de fim de semana',
+    );
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('routine-days-weekend')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('routine-days-weekend')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('routine-day-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('routine-day-1')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('routine-save')));
+    await tester.pumpAndSettle();
+
+    final routine = dependencies.routines.routines.single;
+    expect(routine.weekdays, {1, 6, 7});
+    expect(routine.mode, RoutineMode.simple);
+    expect(routine.items, isEmpty);
+  });
+
+  testWidgets('saída com alterações permite continuar editando', (
+    tester,
+  ) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await _openNewRoutine(tester);
+
+    await tester.enterText(find.byKey(const Key('routine-name')), 'Rascunho');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('routine-cancel')));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.discardChangesTitle), findsOneWidget);
+    await tester.tap(find.byKey(const Key('routine-keep-editing')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('routine-name')), findsOneWidget);
+    expect(find.text('Rascunho'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('routine-cancel')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('routine-discard-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('routine-name')), findsNothing);
+    expect(dependencies.routines.routines, isEmpty);
+  });
+
+  testWidgets('saída sem alterações não pede confirmação', (tester) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await _openNewRoutine(tester);
+
+    await tester.tap(find.byKey(const Key('routine-cancel')));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.discardChangesTitle), findsNothing);
+    expect(find.byKey(const Key('routine-name')), findsNothing);
+  });
+
+  testWidgets('voltar do sistema protege alterações não salvas', (
+    tester,
+  ) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await _openNewRoutine(tester);
+
+    await tester.enterText(find.byKey(const Key('routine-name')), 'Rascunho');
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.discardChangesTitle), findsOneWidget);
+    await tester.tap(find.byKey(const Key('routine-keep-editing')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('routine-name')), findsOneWidget);
+  });
+
+  testWidgets('validação mostra o erro junto do campo', (tester) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await _openNewRoutine(tester);
+
+    await tester.tap(find.byKey(const Key('routine-save')));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.routineNameRequired), findsOneWidget);
+    expect(find.byKey(const Key('routine-name')), findsOneWidget);
+    expect(dependencies.routines.routines, isEmpty);
+  });
+
+  testWidgets('cancelar exclusão mantém a rotina', (tester) async {
+    final dependencies = testDependencies(now: DateTime(2026, 11, 9, 8));
+    await dependencies.initialize();
+    addTearDown(dependencies.dispose);
+
+    final routine = await dependencies.routines.saveRoutine(
+      name: 'Rotina preservada',
+      weekdays: {1},
+      items: const [RoutineItemInput(title: 'Atividade')],
+    );
+
+    await tester.pumpWidget(PlannerApp(dependencies: dependencies));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text(AppStrings.routines),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(Key('routine-menu-${routine.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.delete));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.cancel));
+    await tester.pumpAndSettle();
+
+    expect(dependencies.routines.routines, hasLength(1));
+    expect(find.byKey(const Key('routine-delete-keep-history')), findsNothing);
+  });
+}
+
+Future<void> _openNewRoutine(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(NavigationRail),
+      matching: find.text(AppStrings.routines),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('add-routine')));
+  await tester.pumpAndSettle();
 }

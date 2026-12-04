@@ -143,9 +143,14 @@ PostItHistoryEntry historyFromPayload(Map<String, Object?> payload) =>
       createdAt: _time(payload, 'createdAt'),
     );
 
-Map<String, Object?> routineExecutionPayload(RoutineExecution execution) => {
+Map<String, Object?> routineExecutionPayload(
+  RoutineExecution execution, {
+  DateTime? deletedAt,
+}) => {
   'id': execution.id,
   'routineId': execution.routineId,
+  'routineName': execution.routineName,
+  'targetTitle': execution.targetTitle,
   'itemId': execution.itemId,
   'intervalId': execution.intervalId,
   'reminderId': execution.reminderId,
@@ -153,12 +158,15 @@ Map<String, Object?> routineExecutionPayload(RoutineExecution execution) => {
   'executedAt': execution.executedAt.toUtc().toIso8601String(),
   'origin': execution.origin.name,
   'dedupeKey': execution.dedupeKey,
+  if (deletedAt != null) 'deletedAt': deletedAt.toUtc().toIso8601String(),
 };
 
 RoutineExecution routineExecutionFromPayload(Map<String, Object?> payload) =>
     RoutineExecution(
       id: _text(payload, 'id'),
       routineId: _text(payload, 'routineId'),
+      routineName: _optionalText(payload, 'routineName'),
+      targetTitle: _optionalText(payload, 'targetTitle'),
       itemId: _optionalText(payload, 'itemId'),
       intervalId: _optionalText(payload, 'intervalId'),
       reminderId: _optionalText(payload, 'reminderId'),

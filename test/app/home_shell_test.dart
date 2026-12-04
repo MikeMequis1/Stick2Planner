@@ -103,6 +103,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('trilho curto rola e mantém o rodapé acessível', (tester) async {
+    tester.view.physicalSize = const Size(900, 260);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await pumpApp(tester);
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    for (final key in const ['open-sync-settings', 'open-settings']) {
+      final rect = tester.getRect(find.byKey(Key(key)));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(260));
+    }
+
+    final railScroll = find.descendant(
+      of: find.byType(NavigationRail),
+      matching: find.byType(Scrollable),
+    );
+    expect(railScroll, findsOneWidget);
+    await tester.drag(railScroll, const Offset(0, -120));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byIcon(Icons.inbox_outlined), findsWidgets);
+  });
+
   testWidgets('nuvem reflete o estado e abre a conexão nas configurações', (
     tester,
   ) async {

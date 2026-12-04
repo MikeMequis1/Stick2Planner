@@ -2,4 +2,4 @@
 ///
 /// Mantida em sincronia com `pubspec.yaml` (`version:`); atualizar junto do
 /// bump de versão.
-const appVersionString = '0.10.5+23';
+const appVersionString = '0.11.0+24';

@@ -7,6 +7,7 @@ import 'package:stick2planner/data/repositories/drift_routine_repository.dart';
 import 'package:stick2planner/data/repositories/drift_tag_repository.dart';
 import 'package:stick2planner/data/sync/sync_engine.dart';
 import 'package:stick2planner/data/sync/sync_models.dart';
+import 'package:stick2planner/data/sync/sync_outbox.dart';
 import 'package:stick2planner/data/sync/sync_state_store.dart';
 import 'package:stick2planner/data/sync/sync_transport.dart';
 import 'package:stick2planner/domain/entities/post_it.dart';
@@ -130,6 +131,7 @@ final class DeviceTransport implements SyncTransport {
 
   final MemorySyncServer server;
   final String deviceId;
+  bool offline = false;
 
   @override
   Future<SyncResponse> sync({
@@ -137,12 +139,17 @@ final class DeviceTransport implements SyncTransport {
     required int since,
     required List<SyncChange> changes,
     int limit = 200,
-  }) async => server.handle(
-    deviceId: deviceId,
-    since: since,
-    changes: changes,
-    limit: limit,
-  );
+  }) async {
+    if (offline) {
+      throw const SyncException('sem conexão', retryable: true);
+    }
+    return server.handle(
+      deviceId: deviceId,
+      since: since,
+      changes: changes,
+      limit: limit,
+    );
+  }
 
   @override
   Future<ServerHealth> health() => throw UnimplementedError();
@@ -166,6 +173,70 @@ final class DeviceTransport implements SyncTransport {
     required String deviceId,
     required List<SyncSnapshotEntity> entities,
   }) async => const SyncReplaceResult(revs: {}, cursor: 0);
+}
+
+Future<void> _seedRoutineExecution(DriftRoutineRepository repository) async {
+  final createdAt = DateTime.utc(2026, 11, 4, 12);
+  await repository.save(
+    Routine(
+      id: 'r-exec',
+      name: 'Hidratação',
+      weekdays: const {3},
+      items: const [
+        RoutineItem(
+          id: 'water',
+          routineId: 'r-exec',
+          title: 'Beber água',
+          position: 0,
+        ),
+      ],
+      createdAt: createdAt,
+      updatedAt: createdAt,
+    ),
+  );
+  await repository.recordExecution(
+    RoutineExecution(
+      id: 'exec-1',
+      routineId: 'r-exec',
+      itemId: 'water',
+      date: DateOnly(2026, 11, 4),
+      executedAt: createdAt,
+      origin: RoutineExecutionOrigin.app,
+      dedupeKey: 'item|water|2026-11-04|manual',
+    ),
+  );
+}
+
+Future<void> _seedSecondRoutine(DriftRoutineRepository repository) async {
+  final createdAt = DateTime.utc(2026, 11, 4, 12);
+  await repository.save(
+    Routine(
+      id: 'r-other',
+      name: 'Outra rotina',
+      weekdays: const {3},
+      items: const [
+        RoutineItem(
+          id: 'read',
+          routineId: 'r-other',
+          title: 'Ler',
+          position: 0,
+        ),
+      ],
+      createdAt: createdAt,
+      updatedAt: createdAt,
+    ),
+  );
+  await repository.recordExecution(
+    RoutineExecution(
+      id: 'exec-2',
+      routineId: 'r-other',
+      itemId: 'read',
+      date: DateOnly(2026, 11, 4),
+      executedAt: createdAt,
+      origin: RoutineExecutionOrigin.app,
+      dedupeKey: 'item|read|2026-11-04|manual',
+    ),
+  );
 }
 
 void main() {
@@ -550,6 +621,148 @@ void main() {
     expect(onB.single.origin, RoutineExecutionOrigin.notification);
     expect(onB.single.reminderId, 'rem1');
     expect(await repoB.recordExecution(onB.single), isFalse);
+  });
+
+  test('excluir histórico remove execuções nos dois dispositivos', () async {
+    final server = MemorySyncServer();
+    final dbA = openDb();
+    final dbB = openDb();
+    final repoA = DriftRoutineRepository(dbA);
+    final repoB = DriftRoutineRepository(dbB);
+    final engineA = SyncEngine(
+      database: dbA,
+      transport: DeviceTransport(server, 'A'),
+      state: SyncStateStore(dbA),
+      now: () => t0,
+    );
+    final engineB = SyncEngine(
+      database: dbB,
+      transport: DeviceTransport(server, 'B'),
+      state: SyncStateStore(dbB),
+      now: () => t0,
+    );
+    await _seedRoutineExecution(repoA);
+    await _seedSecondRoutine(repoA);
+
+    await engineA.run();
+    await engineB.run();
+    expect(await repoB.loadExecutions(), hasLength(2));
+
+    await repoA.delete('r-exec', keepHistory: false);
+    await engineA.run();
+    await engineB.run();
+
+    final remaining = await repoB.loadExecutions();
+    expect(remaining.single.id, 'exec-2');
+    expect((await repoB.loadAll()).single.id, 'r-other');
+
+    await engineA.run();
+    await engineB.run();
+    expect(await repoB.loadExecutions(), hasLength(1));
+  });
+
+  test('manter histórico preserva snapshots e remove só a rotina', () async {
+    final server = MemorySyncServer();
+    final dbA = openDb();
+    final dbB = openDb();
+    final repoA = DriftRoutineRepository(dbA);
+    final repoB = DriftRoutineRepository(dbB);
+    final engineA = SyncEngine(
+      database: dbA,
+      transport: DeviceTransport(server, 'A'),
+      state: SyncStateStore(dbA),
+      now: () => t0,
+    );
+    final engineB = SyncEngine(
+      database: dbB,
+      transport: DeviceTransport(server, 'B'),
+      state: SyncStateStore(dbB),
+      now: () => t0,
+    );
+    await _seedRoutineExecution(repoA);
+
+    await engineA.run();
+    await engineB.run();
+    await repoA.delete('r-exec', keepHistory: true);
+    await engineA.run();
+    await engineB.run();
+
+    expect(await repoB.loadAll(), isEmpty);
+    final executions = await repoB.loadExecutions();
+    expect(executions, hasLength(1));
+    expect(executions.single.routineName, 'Hidratação');
+    expect(executions.single.targetTitle, 'Beber água');
+  });
+
+  test('exclusão offline permanece na outbox até sincronizar', () async {
+    final server = MemorySyncServer();
+    final dbA = openDb();
+    final dbB = openDb();
+    final repoA = DriftRoutineRepository(dbA);
+    final repoB = DriftRoutineRepository(dbB);
+    final transportA = DeviceTransport(server, 'A');
+    final engineA = SyncEngine(
+      database: dbA,
+      transport: transportA,
+      state: SyncStateStore(dbA),
+      now: () => t0,
+    );
+    final engineB = SyncEngine(
+      database: dbB,
+      transport: DeviceTransport(server, 'B'),
+      state: SyncStateStore(dbB),
+      now: () => t0,
+    );
+    await _seedRoutineExecution(repoA);
+    await engineA.run();
+    await engineB.run();
+
+    transportA.offline = true;
+    await repoA.delete('r-exec', keepHistory: false);
+    await expectLater(engineA.run(), throwsA(isA<SyncException>()));
+    final pending = await dbA.select(dbA.syncOutbox).get();
+    final tombstone = pending.singleWhere((row) => row.entityId == 'exec-1');
+    expect(tombstone.payload, contains('deletedAt'));
+
+    transportA.offline = false;
+    await engineA.run();
+    await engineB.run();
+    expect(await repoB.loadExecutions(), isEmpty);
+  });
+
+  test('atualização atrasada não restaura execução excluída', () async {
+    final server = MemorySyncServer();
+    final dbA = openDb();
+    final dbB = openDb();
+    final repoA = DriftRoutineRepository(dbA);
+    final repoB = DriftRoutineRepository(dbB);
+    final engineA = SyncEngine(
+      database: dbA,
+      transport: DeviceTransport(server, 'A'),
+      state: SyncStateStore(dbA),
+      now: () => t0,
+    );
+    final engineB = SyncEngine(
+      database: dbB,
+      transport: DeviceTransport(server, 'B'),
+      state: SyncStateStore(dbB),
+      now: () => t0,
+    );
+    await _seedRoutineExecution(repoA);
+    await engineA.run();
+    await engineB.run();
+
+    await repoA.delete('r-exec', keepHistory: false);
+    await engineA.run();
+
+    final stale = (await repoB.loadExecutions()).single;
+    await SyncOutboxRecorder(dbB).recordRoutineExecution(
+      stale.copyWith(executedAt: t0.add(const Duration(hours: 1))),
+    );
+    await engineB.run();
+
+    expect(await repoB.loadExecutions(), isEmpty);
+    expect(await dbB.select(dbB.syncOutbox).get(), isEmpty);
   });
 
   test('rotina completa sincroniza cards, intervalos e tarefas', () async {

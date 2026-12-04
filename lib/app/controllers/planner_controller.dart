@@ -42,6 +42,13 @@ final class PlannerController extends ChangeNotifier {
   DateOnly _selectedDate;
   AgendaViewMode _portraitMode = AgendaViewMode.day;
   AgendaViewMode _landscapeMode = AgendaViewMode.week;
+
+  /// Inícios transitórios das janelas ancoradas de 4 dias e 2 semanas.
+  ///
+  /// Ficam no controlador para que atalhos de teclado e a barra da agenda
+  /// naveguem pela mesma janela visível, sem saltar semanas.
+  DateOnly? _fourDayStart;
+  DateOnly? _twoWeekStart;
   List<PostIt> _postIts = const [];
   bool _isLoading = true;
   bool _initialized = false;
@@ -51,6 +58,12 @@ final class PlannerController extends ChangeNotifier {
   Future<void> _mutationQueue = Future<void>.value();
 
   DateOnly get selectedDate => _selectedDate;
+  DateOnly? get fourDayStart => _fourDayStart;
+  DateOnly? get twoWeekStart => _twoWeekStart;
+
+  void setFourDayStart(DateOnly? value) => _fourDayStart = value;
+  void setTwoWeekStart(DateOnly? value) => _twoWeekStart = value;
+
   DateOnly get today => DateOnly.fromDateTime(_clock.now());
   AgendaViewMode get portraitMode => _portraitMode;
   AgendaViewMode get landscapeMode => _landscapeMode;
@@ -109,12 +122,27 @@ final class PlannerController extends ChangeNotifier {
 
   Future<void> goToToday() => selectDate(today);
 
-  /// Avança um período relativo ao modo visível, mantendo a data como âncora.
-  Future<void> nextPeriod(AgendaViewMode mode) =>
-      selectDate(shiftSelectedDate(_selectedDate, mode, 1));
+  /// Avança um período relativo ao modo visível, mantendo a janela ancorada.
+  Future<void> nextPeriod(AgendaViewMode mode) => _shiftPeriod(mode, 1);
 
-  Future<void> previousPeriod(AgendaViewMode mode) =>
-      selectDate(shiftSelectedDate(_selectedDate, mode, -1));
+  Future<void> previousPeriod(AgendaViewMode mode) => _shiftPeriod(mode, -1);
+
+  Future<void> _shiftPeriod(AgendaViewMode mode, int direction) {
+    switch (mode) {
+      case AgendaViewMode.fourDays:
+        final start = _fourDayStart ?? _selectedDate;
+        _fourDayStart = start.addDays(4 * direction);
+        return selectDate(_selectedDate.addDays(4 * direction));
+      case AgendaViewMode.twoWeeks:
+        final start = _twoWeekStart ?? _selectedDate.startOfWeek;
+        _twoWeekStart = start.addDays(14 * direction);
+        return selectDate(_selectedDate.addDays(14 * direction));
+      case AgendaViewMode.day:
+      case AgendaViewMode.week:
+      case AgendaViewMode.month:
+        return selectDate(shiftSelectedDate(_selectedDate, mode, direction));
+    }
+  }
 
   bool canDecreaseMode(Orientation orientation) {
     final modes = plannerModesFor(orientation);
@@ -139,11 +167,15 @@ final class PlannerController extends ChangeNotifier {
     if (orientation == Orientation.landscape) {
       if (_landscapeMode == mode) return;
       _landscapeMode = mode;
+      _fourDayStart = null;
+      _twoWeekStart = null;
       notifyListeners();
       await _settingsRepository.write(SettingsKeys.landscapeMode, mode.name);
     } else {
       if (_portraitMode == mode) return;
       _portraitMode = mode;
+      _fourDayStart = null;
+      _twoWeekStart = null;
       notifyListeners();
       await _settingsRepository.write(SettingsKeys.portraitMode, mode.name);
     }

@@ -208,10 +208,14 @@ final class RoutinesController extends ChangeNotifier {
     return routine;
   }
 
-  Future<void> deleteRoutine(Routine routine) async {
-    await _repository.delete(routine.id);
+  Future<void> deleteRoutine(Routine routine, {bool keepHistory = true}) async {
+    await _repository.delete(routine.id, keepHistory: keepHistory);
     await refresh();
   }
+
+  /// Registros do dashboard associados à rotina.
+  int executionCountFor(String routineId) =>
+      _executions.where((execution) => execution.routineId == routineId).length;
 
   /// Reordena atividades de uma rotina e persiste a nova ordem na hora.
   ///

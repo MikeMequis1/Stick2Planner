@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/app_strings.dart';
@@ -10,8 +11,10 @@ import '../../domain/entities/routine.dart';
 import '../shared/desktop_context_menu.dart';
 import '../shared/empty_state.dart';
 import '../shared/hold_to_delete_button.dart';
+import '../shared/keyboard_navigation.dart';
 import '../shared/reorder_helpers.dart';
 import 'routine_dashboard_page.dart';
+import 'routine_delete_dialog.dart';
 import 'routine_editor_page.dart';
 import 'routine_reminders_page.dart';
 
@@ -19,13 +22,22 @@ enum _RoutineContextAction { edit, reminders, delete }
 
 enum _RoutineItemContextAction { toggle, delete }
 
+class _RoutineTarget {
+  const _RoutineTarget(this.routine, {this.item});
+
+  final Routine routine;
+  final RoutineItem? item;
+}
+
 /// Rotinas semanais com conclusão independente por data.
 ///
 /// A tela usa a mesma linguagem da Agenda: barra temporal, dias em destaque e
 /// cartões coloridos. A data selecionada pode ser trocada por gesto horizontal,
 /// sem perder os controles visuais.
 class RoutinesPage extends StatefulWidget {
-  const RoutinesPage({super.key});
+  const RoutinesPage({super.key, required this.focusNode});
+
+  final FocusNode focusNode;
 
   @override
   State<RoutinesPage> createState() => _RoutinesPageState();
@@ -35,6 +47,239 @@ class _RoutinesPageState extends State<RoutinesPage> {
   DateOnly? _selectedDate;
   int _pageDirection = 1;
   final Set<String> _expandedRoutines = {};
+  final ScrollController _listController = ScrollController();
+  final GlobalKey _selectionKey = GlobalKey();
+  String? _selectedRoutineId;
+  String? _selectedItemId;
+
+  @override
+  void dispose() {
+    _listController.dispose();
+    super.dispose();
+  }
+
+  List<_RoutineTarget> _targets(RoutinesController controller, DateOnly date) {
+    return [
+      for (final routine in controller.routinesOn(date)) ...[
+        _RoutineTarget(routine),
+        if (_expandedRoutines.contains(routine.id))
+          for (final item in routine.items) _RoutineTarget(routine, item: item),
+      ],
+    ];
+  }
+
+  int _targetIndex(List<_RoutineTarget> targets) {
+    if (_selectedRoutineId == null) return -1;
+    return targets.indexWhere(
+      (target) =>
+          target.routine.id == _selectedRoutineId &&
+          target.item?.id == _selectedItemId,
+    );
+  }
+
+  void _selectTarget(_RoutineTarget target) {
+    setState(() {
+      _selectedRoutineId = target.routine.id;
+      _selectedItemId = target.item?.id;
+    });
+    revealSelection(_selectionKey);
+  }
+
+  KeyEventResult _handleKey(
+    BuildContext context,
+    KeyEvent event,
+    List<_RoutineTarget> targets,
+  ) {
+    if (isTextEditingFocused) return KeyEventResult.ignored;
+    final index = _targetIndex(targets);
+    final selected = index >= 0 ? targets[index] : null;
+
+    if (isMenuKey(event)) {
+      if (targets.isEmpty) return KeyEventResult.ignored;
+      final target = selected ?? targets.first;
+      _selectTarget(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openMenuAtSelection(context, target);
+      });
+      return KeyEventResult.handled;
+    }
+
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final plain =
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        !HardwareKeyboard.instance.isMetaPressed;
+    if (plain &&
+        (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+            event.logicalKey == LogicalKeyboardKey.arrowRight)) {
+      setState(() {
+        _selectedRoutineId = null;
+        _selectedItemId = null;
+      });
+      _shiftDay(event.logicalKey == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+      return KeyEventResult.handled;
+    }
+
+    final delta = listMoveDelta(event);
+    if (delta != null) {
+      if (targets.isEmpty) return KeyEventResult.ignored;
+      final next = index < 0
+          ? (delta > 0 ? 0 : targets.length - 1)
+          : (index + delta).clamp(0, targets.length - 1);
+      _selectTarget(targets[next]);
+      return KeyEventResult.handled;
+    }
+
+    if (plain && event.logicalKey == LogicalKeyboardKey.keyP) {
+      _openDashboard();
+      return KeyEventResult.handled;
+    }
+    if (plain && event.logicalKey == LogicalKeyboardKey.keyN) {
+      _openEditor();
+      return KeyEventResult.handled;
+    }
+    if (selected == null) return KeyEventResult.ignored;
+
+    final controller = AppScope.of(context).routines;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      setState(() {
+        if (_selectedItemId != null) {
+          _selectedItemId = null;
+        } else {
+          _selectedRoutineId = null;
+        }
+      });
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (selected.item == null) _toggleExpanded(selected.routine);
+      return KeyEventResult.handled;
+    }
+    if (selected.item == null) {
+      if (plain && event.logicalKey == LogicalKeyboardKey.keyE) {
+        _openEditor(selected.routine);
+        return KeyEventResult.handled;
+      }
+      if (plain && event.logicalKey == LogicalKeyboardKey.delete) {
+        _deleteSelected(context, targets, index);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    final item = selected.item!;
+    if (plain && event.logicalKey == LogicalKeyboardKey.space) {
+      controller.toggleCompletion(item, _date);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.delete) {
+      controller.removeItem(selected.routine, item);
+      setState(() => _selectedItemId = null);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _deleteSelected(
+    BuildContext context,
+    List<_RoutineTarget> targets,
+    int index,
+  ) async {
+    await _delete(targets[index].routine);
+    if (!mounted) return;
+    setState(() {
+      _selectedRoutineId = null;
+      _selectedItemId = null;
+    });
+  }
+
+  void _openMenuAtSelection(BuildContext context, _RoutineTarget target) {
+    final box = _selectionKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final position = box.localToGlobal(box.size.center(Offset.zero));
+    final item = target.item;
+    if (item == null) {
+      _showRoutineMenu(context, target.routine, position);
+    } else {
+      _showRoutineItemMenu(context, target.routine, item, position);
+    }
+  }
+
+  Future<void> _showRoutineMenu(
+    BuildContext context,
+    Routine routine,
+    Offset globalPosition,
+  ) async {
+    final action = await showDesktopContextMenu<_RoutineContextAction>(
+      context,
+      globalPosition: globalPosition,
+      items: [
+        PopupMenuItem(
+          value: _RoutineContextAction.edit,
+          child: Text(AppStrings.edit),
+        ),
+        PopupMenuItem(
+          value: _RoutineContextAction.reminders,
+          child: Text(AppStrings.reminders),
+        ),
+        PopupMenuDivider(),
+        PopupMenuItem(
+          value: _RoutineContextAction.delete,
+          child: Text(AppStrings.delete),
+        ),
+      ],
+    );
+    if (!context.mounted) return;
+    switch (action) {
+      case _RoutineContextAction.edit:
+        await _openEditor(routine);
+      case _RoutineContextAction.reminders:
+        await _openReminders(routine);
+      case _RoutineContextAction.delete:
+        await _delete(routine);
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _showRoutineItemMenu(
+    BuildContext context,
+    Routine routine,
+    RoutineItem item,
+    Offset globalPosition,
+  ) async {
+    final controller = AppScope.of(context).routines;
+    final completed = item.isCompletedOn(_date);
+    final action = await showDesktopContextMenu<_RoutineItemContextAction>(
+      context,
+      globalPosition: globalPosition,
+      items: [
+        PopupMenuItem(
+          value: _RoutineItemContextAction.toggle,
+          child: Text(
+            completed
+                ? AppStrings.statusReopenAction
+                : AppStrings.statusDoneAction,
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: _RoutineItemContextAction.delete,
+          child: Text(AppStrings.delete),
+        ),
+      ],
+    );
+    switch (action) {
+      case _RoutineItemContextAction.toggle:
+        await controller.toggleCompletion(item, _date);
+      case _RoutineItemContextAction.delete:
+        await controller.removeItem(routine, item);
+      case null:
+        break;
+    }
+  }
 
   DateOnly get _date => _selectedDate ?? AppScope.of(context).planner.today;
 
@@ -63,6 +308,12 @@ class _RoutinesPageState extends State<RoutinesPage> {
     );
   }
 
+  void _openDashboard() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const RoutineDashboardPage()),
+    );
+  }
+
   Future<void> _openReminders(Routine routine) async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => RoutineRemindersPage(routine: routine)),
@@ -72,25 +323,12 @@ class _RoutinesPageState extends State<RoutinesPage> {
 
   Future<void> _delete(Routine routine) async {
     final controller = AppScope.of(context).routines;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(AppStrings.routineDeleteTitle),
-        content: Text(AppStrings.routineDeleteBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(AppStrings.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(AppStrings.delete),
-          ),
-        ],
-      ),
+    final keepHistory = await showRoutineDeleteDialog(
+      context,
+      historyCount: controller.executionCountFor(routine.id),
     );
-    if (confirmed != true || !mounted) return;
-    await controller.deleteRoutine(routine);
+    if (keepHistory == null || !mounted) return;
+    await controller.deleteRoutine(routine, keepHistory: keepHistory);
   }
 
   void _toggleExpanded(Routine routine) {
@@ -116,52 +354,57 @@ class _RoutinesPageState extends State<RoutinesPage> {
         }
         final showHints = settings.showCalendarHints;
         final date = _selectedDate ?? today;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildToolbar(context, date, today),
-            _buildWeekStrip(context, routines, date, today),
-            const SizedBox(height: 4),
-            Expanded(
-              child: GestureDetector(
-                key: const Key('routine-swipe-area'),
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragEnd: _onHorizontalDragEnd,
-                child: AnimatedSwitcher(
-                  duration:
-                      settings.animationsEnabled &&
-                          !MediaQuery.disableAnimationsOf(context)
-                      ? const Duration(milliseconds: 260)
-                      : Duration.zero,
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) {
-                    final begin = Offset(0.055 * _pageDirection, 0);
-                    return FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: begin,
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
+        final targets = _targets(routines, date);
+        return Focus(
+          focusNode: widget.focusNode,
+          onKeyEvent: (_, event) => _handleKey(context, event, targets),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildToolbar(context, date, today),
+              _buildWeekStrip(context, routines, date, today),
+              const SizedBox(height: 4),
+              Expanded(
+                child: GestureDetector(
+                  key: const Key('routine-swipe-area'),
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: _onHorizontalDragEnd,
+                  child: AnimatedSwitcher(
+                    duration:
+                        settings.animationsEnabled &&
+                            !MediaQuery.disableAnimationsOf(context)
+                        ? const Duration(milliseconds: 260)
+                        : Duration.zero,
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) {
+                      final begin = Offset(0.055 * _pageDirection, 0);
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: begin,
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: KeyedSubtree(
+                      key: ValueKey(date.toIso8601String()),
+                      child: _buildDayBoard(
+                        context,
+                        routines,
+                        date,
+                        today,
+                        showHints: showHints,
                       ),
-                    );
-                  },
-                  child: KeyedSubtree(
-                    key: ValueKey(date.toIso8601String()),
-                    child: _buildDayBoard(
-                      context,
-                      routines,
-                      date,
-                      today,
-                      showHints: showHints,
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -217,10 +460,8 @@ class _RoutinesPageState extends State<RoutinesPage> {
           ),
           IconButton(
             key: const Key('open-routine-dashboard'),
-            tooltip: AppStrings.dashboard,
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(builder: (_) => const RoutineDashboardPage()),
-            ),
+            tooltip: '${AppStrings.dashboard} (P)',
+            onPressed: _openDashboard,
             icon: const Icon(Icons.insights_outlined),
           ),
         ],
@@ -274,6 +515,7 @@ class _RoutinesPageState extends State<RoutinesPage> {
 
     return ListView(
       key: PageStorageKey<String>('routines-${date.toIso8601String()}'),
+      controller: _listController,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
       children: [
         Row(
@@ -309,6 +551,13 @@ class _RoutinesPageState extends State<RoutinesPage> {
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
             ),
           ),
+          const SizedBox(height: 2),
+          Text(
+            AppStrings.keyboardHintRoutines,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
+            ),
+          ),
         ],
         const SizedBox(height: 12),
         if (dayRoutines.isEmpty)
@@ -327,6 +576,15 @@ class _RoutinesPageState extends State<RoutinesPage> {
                 controller: controller,
                 expanded: _expandedRoutines.contains(routine.id),
                 showHints: showHints,
+                selected: _selectedRoutineId == routine.id,
+                selectedItemId: _selectedRoutineId == routine.id
+                    ? _selectedItemId
+                    : null,
+                selectionKey: _selectionKey,
+                onContextMenu: (position) =>
+                    _showRoutineMenu(context, routine, position),
+                onItemContextMenu: (item, position) =>
+                    _showRoutineItemMenu(context, routine, item, position),
                 onToggleExpanded: () => _toggleExpanded(routine),
                 onEdit: () => _openEditor(routine),
                 onReminders: () => _openReminders(routine),
@@ -461,6 +719,11 @@ class _RoutineCard extends StatelessWidget {
     required this.controller,
     required this.expanded,
     required this.showHints,
+    required this.selected,
+    required this.selectedItemId,
+    required this.selectionKey,
+    required this.onContextMenu,
+    required this.onItemContextMenu,
     required this.onToggleExpanded,
     required this.onEdit,
     required this.onReminders,
@@ -472,6 +735,11 @@ class _RoutineCard extends StatelessWidget {
   final RoutinesController controller;
   final bool expanded;
   final bool showHints;
+  final bool selected;
+  final String? selectedItemId;
+  final GlobalKey selectionKey;
+  final ValueChanged<Offset> onContextMenu;
+  final void Function(RoutineItem item, Offset position) onItemContextMenu;
   final VoidCallback onToggleExpanded;
   final VoidCallback onEdit;
   final VoidCallback onReminders;
@@ -493,13 +761,17 @@ class _RoutineCard extends StatelessWidget {
         : const Duration(milliseconds: 220);
 
     return DesktopContextMenuRegion(
-      onOpen: (position) => _showContextMenu(context, position),
+      key: selected && selectedItemId == null ? selectionKey : null,
+      onOpen: onContextMenu,
       child: Material(
         color: scheme.secondaryContainer,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(
-            color: scheme.onSecondaryContainer.withValues(alpha: 0.12),
+            color: selected
+                ? scheme.primary
+                : scheme.onSecondaryContainer.withValues(alpha: 0.12),
+            width: selected ? 2 : 1,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -663,6 +935,12 @@ class _RoutineCard extends StatelessWidget {
                                   index: index,
                                   controller: controller,
                                   routine: routine,
+                                  selected:
+                                      selectedItemId != null &&
+                                      selectedItemId == item.id,
+                                  selectionKey: selectionKey,
+                                  onContextMenu: (position) =>
+                                      onItemContextMenu(item, position),
                                 );
                               },
                             ),
@@ -726,41 +1004,6 @@ class _RoutineCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  Future<void> _showContextMenu(
-    BuildContext context,
-    Offset globalPosition,
-  ) async {
-    final action = await showDesktopContextMenu<_RoutineContextAction>(
-      context,
-      globalPosition: globalPosition,
-      items: [
-        PopupMenuItem(
-          value: _RoutineContextAction.edit,
-          child: Text(AppStrings.edit),
-        ),
-        PopupMenuItem(
-          value: _RoutineContextAction.reminders,
-          child: Text(AppStrings.reminders),
-        ),
-        PopupMenuDivider(),
-        PopupMenuItem(
-          value: _RoutineContextAction.delete,
-          child: Text(AppStrings.delete),
-        ),
-      ],
-    );
-    switch (action) {
-      case _RoutineContextAction.edit:
-        onEdit();
-      case _RoutineContextAction.reminders:
-        onReminders();
-      case _RoutineContextAction.delete:
-        onDelete();
-      case null:
-        break;
-    }
   }
 }
 
@@ -938,6 +1181,9 @@ class _RoutineItemRow extends StatelessWidget {
     required this.index,
     required this.controller,
     required this.routine,
+    required this.selected,
+    required this.selectionKey,
+    required this.onContextMenu,
   });
 
   final RoutineItem item;
@@ -945,6 +1191,9 @@ class _RoutineItemRow extends StatelessWidget {
   final int index;
   final RoutinesController controller;
   final Routine routine;
+  final bool selected;
+  final GlobalKey selectionKey;
+  final ValueChanged<Offset> onContextMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -952,9 +1201,12 @@ class _RoutineItemRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final completed = item.isCompletedOn(date);
     return DesktopContextMenuRegion(
-      onOpen: (position) => _showContextMenu(context, position),
+      key: selected ? selectionKey : null,
+      onOpen: onContextMenu,
       child: Material(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.55),
+        color: selected
+            ? scheme.primaryContainer.withValues(alpha: 0.45)
+            : scheme.surfaceContainerHigh.withValues(alpha: 0.55),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -1007,39 +1259,5 @@ class _RoutineItemRow extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  Future<void> _showContextMenu(
-    BuildContext context,
-    Offset globalPosition,
-  ) async {
-    final completed = item.isCompletedOn(date);
-    final action = await showDesktopContextMenu<_RoutineItemContextAction>(
-      context,
-      globalPosition: globalPosition,
-      items: [
-        PopupMenuItem(
-          value: _RoutineItemContextAction.toggle,
-          child: Text(
-            completed
-                ? AppStrings.statusReopenAction
-                : AppStrings.statusDoneAction,
-          ),
-        ),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: _RoutineItemContextAction.delete,
-          child: Text(AppStrings.delete),
-        ),
-      ],
-    );
-    switch (action) {
-      case _RoutineItemContextAction.toggle:
-        await controller.toggleCompletion(item, date);
-      case _RoutineItemContextAction.delete:
-        await controller.removeItem(routine, item);
-      case null:
-        break;
-    }
   }
 }

@@ -208,6 +208,16 @@ abstract final class AppStrings {
       _t('Nenhuma nota criada ainda.', 'No notes created yet.');
   static String get allFilter => _t('Todas', 'All');
   static String get itemsCount => _t('itens', 'items');
+  static String get inboxFilterHighlights => _t('Feitos', 'Feats');
+  static String get inboxFilterRecurring => _t('Recorrentes', 'Recurring');
+  static String get inboxFilterClear => _t('Limpar filtros', 'Clear filters');
+  static String get inboxFilterNoMatches =>
+      _t('Nenhum item com esses filtros.', 'No items match these filters.');
+  static String get inboxFilterNoMatchesBody => _t(
+    'Limpe os filtros ou escolha outra combinação.',
+    'Clear the filters or choose another combination.',
+  );
+  static String get recurringLabel => _t('Recorrente', 'Recurring');
   static String get searchHint =>
       _t('Buscar por título, detalhe ou nota', 'Search title, details or note');
   static String get sortBy => _t('Ordenar', 'Sort');
@@ -379,8 +389,18 @@ abstract final class AppStrings {
     'Sends notes, post-its and events from this device and removes from the server those that do not exist here. History is preserved.',
   );
   static String get syncKeepRemoteHelp => _t(
-    'Substitui os dados deste aparelho pelos dados do servidor.',
-    'Replaces this device data with the server data.',
+    'Substitui os dados deste aparelho pelos dados do servidor. Alterações pendentes não sincronizadas são descartadas; exclusões já confirmadas continuam pendentes.',
+    'Replaces this device data with the server data. Unsent pending edits are discarded; confirmed deletions remain pending.',
+  );
+  static String get syncKeepRemotePendingWarning => _t(
+    'Há alterações pendentes neste aparelho que não serão enviadas.',
+    'There are pending changes on this device that will not be sent.',
+  );
+  static String get syncKeepRemoteConfirmTitle =>
+      _t('Substituir dados locais?', 'Replace local data?');
+  static String syncKeepRemoteConfirmBody(int pending) => _t(
+    'Esta operação descarta $pending alteração(ões) pendente(s) deste aparelho. Exclusões confirmadas são mantidas e continuarão pendentes até o servidor confirmar. Deseja continuar?',
+    'This operation discards $pending pending change(s) on this device. Confirmed deletions are kept and remain pending until the server acknowledges them. Continue?',
   );
   static String get syncPendingReview =>
       _t('Revisão necessária', 'Review required');
@@ -530,6 +550,82 @@ abstract final class AppStrings {
     'Excluir item selecionado (com confirmação)',
     'Delete selected item (with confirmation)',
   );
+  static String get shortcutGroupGlobal => _t('Global', 'Global');
+  static String get shortcutGroupAgenda => _t('Agenda', 'Agenda');
+  static String get shortcutGroupInbox => _t('Caixinha', 'Inbox');
+  static String get shortcutGroupNotes => _t('Notas', 'Notes');
+  static String get shortcutGroupRoutines => _t('Rotinas', 'Routines');
+  static String get shortcutGroupEditors =>
+      _t('Editores e diálogos', 'Editors and dialogs');
+  static String get shortcutSelectionHelp => _t(
+    'Teclas únicas exigem foco na seção e seleção visível. Campos de texto e editores não são interceptados.',
+    'Single keys require section focus and a visible selection. Text fields and editors are not intercepted.',
+  );
+  static String get shortcutListNavigation =>
+      _t('↑ ↓ · Navegar entre itens', '↑ ↓ · Move between items');
+  static String get shortcutOpenItem => _t('Enter · Abrir', 'Enter · Open');
+  static String get shortcutEditItem => _t('E · Editar', 'E · Edit');
+  static String get shortcutToggleItem =>
+      _t('Space · Concluir / reabrir', 'Space · Complete / reopen');
+  static String get shortcutDeleteItem => _t(
+    'Delete · Excluir com confirmação',
+    'Delete · Delete with confirmation',
+  );
+  static String get shortcutClearSelection =>
+      _t('Esc · Limpar seleção', 'Esc · Clear selection');
+  static String get shortcutAgendaItemNavigation =>
+      _t('↑ ↓ · Selecionar item do dia', '↑ ↓ · Select an item in the day');
+  static String get shortcutAgendaDayNavigation =>
+      _t('← → · Dia anterior / seguinte', '← → · Previous / next day');
+  static String get shortcutAgendaMonthNavigation => _t(
+    'No mês, ↑ ↓ · Semana anterior / seguinte',
+    'In month view, ↑ ↓ · Previous / next week',
+  );
+  static String get shortcutExpandRoutine => _t(
+    'Enter · Expandir / recolher rotina',
+    'Enter · Expand / collapse routine',
+  );
+  static String get shortcutDeleteActivity => _t(
+    'Delete · Excluir atividade selecionada',
+    'Delete · Delete selected activity',
+  );
+  static String get shortcutRoutineProgress =>
+      _t('P · Ver progresso das rotinas', 'P · View routine progress');
+  static String get shortcutNewTask => _t(
+    'N · Nova tarefa no dia selecionado',
+    'N · New task on the selected day',
+  );
+  static String get shortcutNewEvent => _t(
+    'Shift + N · Novo evento no dia selecionado',
+    'Shift + N · New event on the selected day',
+  );
+  static String get shortcutNewNote => _t('N · Nova nota', 'N · New note');
+  static String get shortcutNewRoutine =>
+      _t('N · Nova rotina', 'N · New routine');
+  static String get shortcutMenuKey => _t(
+    'Shift + F10 ou tecla Menu · Menu de contexto',
+    'Shift + F10 or Menu key · Context menu',
+  );
+  static String get shortcutNotePreview => _t(
+    'Ctrl + Shift + P · Alternar visualização Markdown',
+    'Ctrl + Shift + P · Toggle Markdown preview',
+  );
+  static String get keyboardHintInbox => _t(
+    '↑↓ selecionar · Enter abrir · E editar · Space concluir · Delete excluir · Esc limpar',
+    '↑↓ select · Enter open · E edit · Space complete · Delete delete · Esc clear',
+  );
+  static String get keyboardHintNotes => _t(
+    '↑↓ selecionar · Enter abrir · E editar · N nova · Delete excluir · Esc limpar',
+    '↑↓ select · Enter open · E edit · N new · Delete delete · Esc clear',
+  );
+  static String get keyboardHintRoutines => _t(
+    '←→ dia · ↑↓ selecionar · Enter expandir · E editar · P progresso · Space concluir atividade · Delete excluir · Esc limpar',
+    '←→ day · ↑↓ select · Enter expand · E edit · P progress · Space complete activity · Delete delete · Esc clear',
+  );
+  static String get keyboardHintAgenda => _t(
+    '←→ dia · ↑↓ item · Enter abrir · E editar · N tarefa · Shift+N evento · Esc limpar',
+    '←→ day · ↑↓ item · Enter open · E edit · N task · Shift+N event · Esc clear',
+  );
   static String get settingsLanguage =>
       _t('Idioma da interface', 'Interface language');
   static String get settingsLanguageHelp =>
@@ -569,6 +665,18 @@ abstract final class AppStrings {
       : 'Backup restaurado: $postIts post-its e $notes notas.';
   static String backupSnapshotCreated(String path) =>
       _language == AppLanguage.en ? 'Snapshot: $path' : 'Snapshot: $path';
+  static String backupImportedTombstones(int total, int fromBackup) =>
+      _language == AppLanguage.en
+      ? '$total pending deletion(s) to sync ($fromBackup from the backup).'
+      : '$total exclusão(ões) pendente(s) para sincronizar ($fromBackup do backup).';
+  static String backupIncludedTombstones(int count) =>
+      _language == AppLanguage.en
+      ? '$count pending deletion(s) included in the backup.'
+      : '$count exclusão(ões) pendente(s) incluída(s) no backup.';
+  static String backupPendingChangesWarning(int count) =>
+      _language == AppLanguage.en
+      ? '$count pending sync change(s) will be discarded. Confirmed deletions are preserved.'
+      : '$count alteração(ões) de sync pendente(s) serão descartadas. Exclusões confirmadas são preservadas.';
   static String get backupErrorInvalid =>
       _t('Arquivo de backup inválido.', 'Invalid backup file.');
   static String get backupErrorChecksum => _t(
@@ -892,6 +1000,61 @@ abstract final class AppStrings {
   static String get routines => _t('Rotinas', 'Routines');
   static String get routineNew => _t('Nova rotina', 'New routine');
   static String get routineEdit => _t('Editar rotina', 'Edit routine');
+  static String get routineIdentification =>
+      _t('Identificação', 'Identification');
+  static String get routineIdentificationHelp => _t(
+    'Dê um nome claro para reconhecer esta rotina.',
+    'Give this routine a clear name.',
+  );
+  static String get routineWhen => _t('Quando acontece', 'When it happens');
+  static String get routineWhenHelp => _t(
+    'A rotina se repete toda semana nos dias selecionados.',
+    'The routine repeats every week on the selected days.',
+  );
+  static String get routineHow => _t('Como organizar', 'How to organize');
+  static String get routineHowHelp => _t(
+    'Escolha uma lista simples ou períodos com horários.',
+    'Choose a simple list or time blocks.',
+  );
+  static String get routineRemindersHelp => _t(
+    'Lembretes locais para a rotina ou para atividades específicas.',
+    'Local reminders for the routine or specific activities.',
+  );
+  static String get routineRemindersNew => _t(
+    'Salve a rotina primeiro para configurar lembretes.',
+    'Save the routine first to configure reminders.',
+  );
+  static String get routineRemindersUnsaved => _t(
+    'Salve ou descarte as alterações do formulário antes de abrir os lembretes.',
+    'Save or discard the form changes before opening reminders.',
+  );
+  static String routineRemindersCount(int count) => _language == AppLanguage.en
+      ? '$count configured reminder(s).'
+      : '$count lembrete(s) configurado(s).';
+  static String get routineManageReminders =>
+      _t('Configurar lembretes', 'Configure reminders');
+  static String get routineModeLocked => _t(
+    'O formato de uma rotina existente não pode ser alterado.',
+    'The format of an existing routine cannot be changed.',
+  );
+  static String get routineDaysPresetWeekdays => _t('Dias úteis', 'Weekdays');
+  static String get routineDaysPresetWeekend => _t('Fim de semana', 'Weekend');
+  static String get routineDaysPresetAll => _t('Todos', 'Every day');
+  static String get routineDaysEmpty =>
+      _t('Selecione pelo menos um dia.', 'Select at least one day.');
+  static String get routineRequiredField => _t('Obrigatório', 'Required');
+  static String get routineOptionalField => _t('Opcional', 'Optional');
+  static String get routineFirstActivity => _t(
+    'Adicione a primeira atividade desta rotina.',
+    'Add the first activity to this routine.',
+  );
+  static String get routineFirstPeriod => _t(
+    'Nenhum período ainda. Adicione um período com início e fim.',
+    'No periods yet. Add a period with a start and end time.',
+  );
+  static String get routinePeriods => _t('Períodos', 'Time blocks');
+  static String routinePeriodNumber(int number) =>
+      _language == AppLanguage.en ? 'Period $number' : 'Período $number';
   static String get routineMode => _t('Formato da rotina', 'Routine format');
   static String get routineSimple => _t('Simples', 'Simple');
   static String get routineComplete => _t('Completa', 'Complete');
@@ -900,52 +1063,56 @@ abstract final class AppStrings {
     'A quick list of the day\'s tasks.',
   );
   static String get routineCompleteHelp => _t(
-    'Cards com horários e tarefas por intervalo.',
-    'Cards with time ranges and tasks per interval.',
+    'Períodos com horários e tarefas por intervalo.',
+    'Time blocks with tasks per interval.',
   );
-  static String get routineSectionNew => _t('Novo card', 'New card');
-  static String get routineSectionTitle => _t('Título do card', 'Card title');
+  static String get routineSectionNew => _t('Adicionar período', 'Add period');
+  static String get routineSectionTitle => _t('Nome do período', 'Period name');
   static String get routineSectionStart => _t('Início', 'Start');
   static String get routineSectionEnd => _t('Fim', 'End');
   static String get routineSectionAddTime =>
-      _t('Adicionar horário', 'Add time');
+      _t('Dividir período', 'Split period');
   static String get routineSectionNoTime => _t(
-    'Defina início e fim para configurar os intervalos.',
-    'Set start and end to configure intervals.',
+    'Defina início e fim para criar o primeiro intervalo.',
+    'Set start and end to create the first interval.',
   );
   static String get routineSectionNoIntervals => _t(
-    'Nenhum intervalo. Defina os horários do card.',
-    'No intervals. Set the card times.',
+    'Nenhum intervalo. Defina os horários do período.',
+    'No intervals. Set the period times.',
   );
-  static String get routineRemoveTime => _t('Remover horário', 'Remove time');
-  static String get routineEditTime => _t('Editar horário', 'Edit time');
-  static String get routineMergeTitle =>
-      _t('Unir intervalos com tarefas?', 'Merge intervals with tasks?');
+  static String get routineRemoveTime => _t('Unir períodos', 'Merge periods');
+  static String get routineEditTime => _t('Editar divisão', 'Edit division');
+  static String get routineMergeTitle => _t('Unir períodos?', 'Merge periods?');
   static String get routineMergeBody => _t(
-    'Os dois intervalos possuem tarefas. Escolha qual tarefa manter.',
-    'Both intervals have tasks. Choose which task to keep.',
+    'Os dois períodos possuem tarefas. Escolha qual tarefa deve permanecer.',
+    'Both periods have tasks. Choose which task to keep.',
   );
-  static String get routineKeepLeft => _t('Manter primeira', 'Keep first');
-  static String get routineKeepRight => _t('Manter segunda', 'Keep second');
+  static String get routineKeepLeft =>
+      _t('Manter tarefa anterior', 'Keep previous task');
+  static String get routineKeepRight =>
+      _t('Manter tarefa seguinte', 'Keep following task');
   static String get routineTaskTitle => _t('Tarefa', 'Task');
   static String get routineTaskDetails =>
       _t('Detalhes da tarefa (opcional)', 'Task details (optional)');
   static String get routineNoTask => _t('Sem tarefa', 'No task');
-  static String get routineSectionDelete => _t('Excluir card?', 'Delete card?');
+  static String get routineSectionDelete =>
+      _t('Excluir período?', 'Delete period?');
   static String get routineSectionDeleteBody => _t(
-    'As tarefas deste card serão removidas da rotina.',
-    'Tasks in this card will be removed from the routine.',
+    'As tarefas deste período serão removidas da rotina.',
+    'Tasks in this period will be removed from the routine.',
   );
   static String get routineSectionMissingBoundary =>
-      _t('Defina os dois horários do card.', 'Set both card times.');
+      _t('Defina os dois horários do período.', 'Set both period times.');
   static String get routineSectionEndBeforeStart => _t(
-    'O fim do card deve ser posterior ao início.',
-    'The card end must be after the start.',
+    'O fim do período deve ser posterior ao início.',
+    'The period end must be after the start.',
   );
-  static String get routineSectionInvalidInterval =>
-      _t('Os horários do card são inválidos.', 'The card times are invalid.');
+  static String get routineSectionInvalidInterval => _t(
+    'Os horários do período são inválidos.',
+    'The period times are invalid.',
+  );
   static String get routineSectionTitleRequired =>
-      _t('Informe o título do card.', 'Enter the card title.');
+      _t('Informe o nome do período.', 'Enter the period name.');
   static String get selectMonthYear =>
       _t('Selecionar mês e ano', 'Select month and year');
   static String get previousYear => _t('Ano anterior', 'Previous year');
@@ -990,6 +1157,39 @@ abstract final class AppStrings {
     'A rotina e suas atividades serão excluídas. Os post-its não serão alterados.',
     'The routine and its activities will be deleted. Post-its are not changed.',
   );
+  static String get routineDeleteHistoryTitle =>
+      _t('Excluir rotina com histórico?', 'Delete routine with history?');
+  static String get routineDeleteHistoryBody => _t(
+    'Esta rotina possui registros nos gráficos. Escolha o destino do histórico antes de continuar.',
+    'This routine has records in the charts. Choose what happens to its history.',
+  );
+  static String get routineDeleteKeepHistory =>
+      _t('Manter histórico', 'Keep history');
+  static String get routineDeleteWithHistory =>
+      _t('Excluir rotina e histórico', 'Delete routine and history');
+  static String get routineDeleteKeepHistoryHelp => _t(
+    'Remove a rotina da agenda. Os gráficos continuam mostrando as execuções com os nomes preservados.',
+    'Removes the routine from the schedule. Charts keep the executions with preserved names.',
+  );
+  static String get routineDeleteWithHistoryHelp => _t(
+    'Remove a rotina e também as execuções dos gráficos.',
+    'Removes the routine and its executions from the charts.',
+  );
+  static String get routineDeleteHistoryWarning => _t(
+    'Excluir o histórico é irreversível.',
+    'Deleting the history is irreversible.',
+  );
+  static String get discardChangesTitle =>
+      _t('Descartar alterações?', 'Discard changes?');
+  static String get discardChangesBody => _t(
+    'As alterações não salvas serão perdidas.',
+    'Unsaved changes will be lost.',
+  );
+  static String get continueEditing =>
+      _t('Continuar editando', 'Continue editing');
+  static String get discardChanges => _t('Descartar', 'Discard');
+  static String get routineHistoryRoutineRemoved =>
+      _t('Rotina removida', 'Removed routine');
   static String get routineDeleted =>
       _t('Rotina excluída.', 'Routine deleted.');
   static String get routineSaved => _t('Rotina salva.', 'Routine saved.');

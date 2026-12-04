@@ -55,6 +55,28 @@ final class CalendarPeriod {
     );
   }
 
+  /// Duas semanas ancoradas em [start] (sempre uma segunda-feira).
+  ///
+  /// A grade não deve recomeçar quando o usuário seleciona um dia da segunda
+  /// semana; [selectedDate] é apenas a data ativa dentro da janela.
+  factory CalendarPeriod.twoWeeks({
+    required DateOnly selectedDate,
+    required DateOnly start,
+  }) {
+    final days = _range(start, 14);
+    return CalendarPeriod(
+      selectedDate: selectedDate,
+      mode: AgendaViewMode.twoWeeks,
+      days: days,
+      weeks: [
+        CalendarWeek(days: days.sublist(0, 7)),
+        CalendarWeek(days: days.sublist(7)),
+      ],
+      start: days.first.date,
+      end: days.last.date,
+    );
+  }
+
   factory CalendarPeriod.compute({
     required DateOnly selectedDate,
     required AgendaViewMode mode,

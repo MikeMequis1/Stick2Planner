@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +12,8 @@ import '../../domain/entities/routine.dart';
 import '../../domain/usecases/routine_sections.dart';
 import '../shared/hold_to_delete_button.dart';
 import '../shared/reorder_helpers.dart';
+import 'routine_delete_dialog.dart';
+import 'routine_reminders_page.dart';
 
 /// Cria/edita uma rotina simples ou completa e suas atividades.
 class RoutineEditorPage extends StatefulWidget {
@@ -29,7 +33,13 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
   late List<_RoutineItemDraft> _items;
   late List<_SectionDraft> _sections;
   late RoutineMode _mode;
+  late String _initialSnapshot;
+  final ScrollController _scrollController = ScrollController();
   bool _saving = false;
+  bool _saved = false;
+  String? _nameError;
+  String? _daysError;
+  String? _sectionsError;
 
   @override
   void initState() {
@@ -46,10 +56,12 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
       for (final section in existing?.sections ?? const <RoutineSection>[])
         _SectionDraft.from(section),
     ];
+    _initialSnapshot = _snapshot();
   }
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _name.dispose();
     _details.dispose();
     for (final item in _items) {
@@ -59,6 +71,67 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
       section.dispose();
     }
     super.dispose();
+  }
+
+  String _snapshot() => jsonEncode({
+    'name': _name.text,
+    'details': _details.text,
+    'mode': _mode.name,
+    'weekdays': (_weekdays.toList()..sort()),
+    'items': [
+      for (final item in _items)
+        {'id': item.id, 'title': item.title.text, 'details': item.details.text},
+    ],
+    'sections': [
+      for (final section in _sections)
+        {
+          'id': section.id,
+          'title': section.title.text,
+          'start': section.startMinutes,
+          'end': section.endMinutes,
+          'intervals': [
+            for (final interval in section.intervals)
+              {
+                'id': interval.id,
+                'title': interval.title.text,
+                'details': interval.details.text,
+              },
+          ],
+        },
+    ],
+  });
+
+  bool get _hasChanges => !_saved && _snapshot() != _initialSnapshot;
+
+  Future<bool> _confirmDiscard() async {
+    if (!_hasChanges) return true;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('routine-discard-dialog'),
+        title: Text(AppStrings.discardChangesTitle),
+        content: Text(AppStrings.discardChangesBody),
+        actions: [
+          TextButton(
+            key: const Key('routine-keep-editing'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(AppStrings.continueEditing),
+          ),
+          FilledButton(
+            key: const Key('routine-discard-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(AppStrings.discardChanges),
+          ),
+        ],
+      ),
+    );
+    return discard == true;
+  }
+
+  Future<void> _requestExit() async {
+    if (!await _confirmDiscard() || !mounted) return;
+    _saved = true;
+    Navigator.of(context).pop();
   }
 
   void _addItem() => setState(() => _items.add(_RoutineItemDraft.empty()));
@@ -78,8 +151,29 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
     });
   }
 
+  void _applyWeekdayPreset(Set<int> days) {
+    setState(() {
+      _weekdays = {...days};
+      _daysError = null;
+    });
+  }
+
+  void _toggleWeekday(int day, bool selected) {
+    setState(() {
+      if (selected) {
+        _weekdays.add(day);
+      } else {
+        _weekdays.remove(day);
+      }
+      _daysError = null;
+    });
+  }
+
   void _addSection() {
-    setState(() => _sections.add(_SectionDraft.empty(_uuid.v4())));
+    setState(() {
+      _sectionsError = null;
+      _sections.add(_SectionDraft.empty(_uuid.v4()));
+    });
   }
 
   Future<void> _removeSection(int index) async {
@@ -107,6 +201,7 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
     }
     if (!mounted) return;
     setState(() {
+      _sectionsError = null;
       _sections.removeAt(index).dispose();
     });
   }
@@ -144,19 +239,19 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
     final nextStart = isStart ? minutes : draft.startMinutes;
     final nextEnd = isStart ? draft.endMinutes : minutes;
     if (nextStart != null && nextEnd != null && nextEnd <= nextStart) {
-      _showMessage(AppStrings.routineSectionEndBeforeStart);
+      _showSectionsError(AppStrings.routineSectionEndBeforeStart);
       return;
     }
     if (nextStart != null &&
         draft.intervals.length > 1 &&
         nextStart >= draft.intervals[1].startMinutes) {
-      _showMessage(AppStrings.routineSectionInvalidInterval);
+      _showSectionsError(AppStrings.routineSectionInvalidInterval);
       return;
     }
     if (nextEnd != null &&
         draft.intervals.length > 1 &&
         nextEnd <= draft.intervals[draft.intervals.length - 2].endMinutes) {
-      _showMessage(AppStrings.routineSectionInvalidInterval);
+      _showSectionsError(AppStrings.routineSectionInvalidInterval);
       return;
     }
 
@@ -185,7 +280,7 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
       );
       _applySection(draft, updated);
     } on RoutineSectionValidationException {
-      _showMessage(AppStrings.routineSectionInvalidInterval);
+      _showSectionsError(AppStrings.routineSectionInvalidInterval);
     }
   }
 
@@ -204,7 +299,7 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
       );
       _applySection(draft, updated);
     } on RoutineSectionValidationException {
-      _showMessage(AppStrings.routineSectionInvalidInterval);
+      _showSectionsError(AppStrings.routineSectionInvalidInterval);
     }
   }
 
@@ -253,9 +348,9 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
       );
       _applySection(draft, updated);
     } on RoutineSectionValidationException {
-      _showMessage(AppStrings.routineSectionInvalidInterval);
+      _showSectionsError(AppStrings.routineSectionInvalidInterval);
     } on RoutineSectionMergeException {
-      _showMessage(AppStrings.routineMergeBody);
+      _showSectionsError(AppStrings.routineMergeBody);
     }
   }
 
@@ -302,15 +397,19 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
     });
   }
 
-  void _showMessage(String message) {
+  void _showSectionsError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    setState(() => _sectionsError = message);
   }
 
   Future<void> _save() async {
     final controller = AppScope.of(context).routines;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _nameError = null;
+      _daysError = null;
+      _sectionsError = null;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       await controller.saveRoutine(
@@ -332,19 +431,27 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
             : const [],
       );
       if (!mounted) return;
+      _saved = true;
       Navigator.of(context).pop(true);
     } on FormatException catch (error) {
-      final message = switch (error.message) {
-        'routine_empty_name' => AppStrings.routineNameRequired,
-        'routine_no_weekdays' => AppStrings.routineNoDays,
-        'routine_name_too_long' => AppStrings.routineNameRequired,
-        _ => AppStrings.errorSave,
-      };
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      if (!mounted) return;
+      setState(() {
+        switch (error.message) {
+          case 'routine_empty_name':
+            _nameError = AppStrings.routineNameRequired;
+          case 'routine_no_weekdays':
+            _daysError = AppStrings.routineNoDays;
+          case 'routine_name_too_long':
+            _nameError = AppStrings.errorTitleLong;
+          default:
+            _sectionsError = AppStrings.errorSave;
+        }
+      });
     } on RoutineSectionValidationException catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(_sectionErrorMessage(error.errors.first))),
-      );
+      if (!mounted) return;
+      setState(() {
+        _sectionsError = _sectionErrorMessage(error.errors.first);
+      });
     } on Object {
       messenger.showSnackBar(SnackBar(content: Text(AppStrings.errorSave)));
     } finally {
@@ -368,29 +475,16 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
   Future<void> _delete() async {
     final existing = widget.existing;
     if (existing == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(AppStrings.routineDeleteTitle),
-        content: Text(AppStrings.routineDeleteBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(AppStrings.cancel),
-          ),
-          FilledButton(
-            key: const Key('routine-delete-confirm'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(AppStrings.delete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
     final controller = AppScope.of(context).routines;
+    final keepHistory = await showRoutineDeleteDialog(
+      context,
+      historyCount: controller.executionCountFor(existing.id),
+    );
+    if (keepHistory == null || !mounted) return;
     try {
-      await controller.deleteRoutine(existing);
+      await controller.deleteRoutine(existing, keepHistory: keepHistory);
       if (!mounted) return;
+      _saved = true;
       Navigator.of(context).pop(true);
     } on Object {
       if (!mounted) return;
@@ -402,156 +496,376 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.existing == null
-              ? AppStrings.routineNew
-              : AppStrings.routineEdit,
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final navigator = Navigator.of(context);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        if (!await _confirmDiscard() || !mounted) return;
+        _saved = true;
+        navigator.pop(result);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.existing == null
+                ? AppStrings.routineNew
+                : AppStrings.routineEdit,
+          ),
+          actions: [
+            if (widget.existing != null)
+              IconButton(
+                key: const Key('routine-delete'),
+                tooltip: AppStrings.delete,
+                onPressed: _saving ? null : _delete,
+                icon: const Icon(Icons.delete_outline),
+              ),
+          ],
         ),
-        actions: [
-          if (widget.existing != null)
-            IconButton(
-              key: const Key('routine-delete'),
-              tooltip: AppStrings.delete,
-              onPressed: _saving ? null : _delete,
-              icon: const Icon(Icons.delete_outline),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = constraints.maxWidth >= 900 ? 32.0 : 16.0;
+            final identification = _buildIdentification(theme);
+            final when = _buildWhen(theme);
+            return SingleChildScrollView(
+              controller: _scrollController,
+              padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 24),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (wide)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: identification),
+                            const SizedBox(width: 16),
+                            Expanded(child: when),
+                          ],
+                        )
+                      else ...[
+                        identification,
+                        const SizedBox(height: 12),
+                        when,
+                      ],
+                      const SizedBox(height: 12),
+                      _buildOrganization(theme),
+                      const SizedBox(height: 12),
+                      _buildReminders(theme),
+                      const SizedBox(height: 16),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+        bottomNavigationBar: _buildActionBar(theme),
+      ),
+    );
+  }
+
+  Widget _buildIdentification(ThemeData theme) {
+    return _EditorSection(
+      icon: Icons.badge_outlined,
+      title: AppStrings.routineIdentification,
+      subtitle: AppStrings.routineIdentificationHelp,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const Key('routine-name'),
+            controller: _name,
+            maxLength: 80,
+            onChanged: (_) {
+              if (_nameError != null) setState(() => _nameError = null);
+            },
+            decoration: InputDecoration(
+              labelText: AppStrings.routineName,
+              helperText: AppStrings.routineRequiredField,
+              errorText: _nameError,
+              border: const OutlineInputBorder(),
+              counterText: '',
             ),
-          TextButton(
-            key: const Key('routine-save'),
-            onPressed: _saving ? null : _save,
-            child: Text(AppStrings.save),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('routine-details'),
+            controller: _details,
+            minLines: 1,
+            maxLines: 3,
+            decoration: InputDecoration(
+              labelText: AppStrings.routineDescription,
+              helperText: AppStrings.routineOptionalField,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ],
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final horizontal = constraints.maxWidth >= 900 ? 32.0 : 16.0;
-          return SingleChildScrollView(
-            padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 16),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 920),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      key: const Key('routine-name'),
-                      controller: _name,
-                      maxLength: 80,
-                      decoration: InputDecoration(
-                        labelText: AppStrings.routineName,
-                        border: const OutlineInputBorder(),
-                        counterText: '',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      key: const Key('routine-details'),
-                      controller: _details,
-                      minLines: 1,
-                      maxLines: 3,
-                      decoration: InputDecoration(
-                        labelText: AppStrings.routineDescription,
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      AppStrings.routineMode,
-                      style: theme.textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: 6),
-                    SegmentedButton<RoutineMode>(
-                      key: const Key('routine-mode'),
-                      showSelectedIcon: false,
-                      segments: [
-                        ButtonSegment(
-                          value: RoutineMode.simple,
-                          label: Text(AppStrings.routineSimple),
-                        ),
-                        ButtonSegment(
-                          value: RoutineMode.complete,
-                          label: Text(AppStrings.routineComplete),
-                        ),
-                      ],
-                      selected: {_mode},
-                      onSelectionChanged: widget.existing != null
-                          ? null
-                          : (selection) =>
-                                setState(() => _mode = selection.first),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _mode == RoutineMode.simple
-                          ? AppStrings.routineSimpleHelp
-                          : AppStrings.routineCompleteHelp,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      AppStrings.routineDays,
-                      style: theme.textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        for (var day = 1; day <= 7; day++)
-                          FilterChip(
-                            key: Key('routine-day-$day'),
-                            label: Text(AppStrings.weekdayShort(day)),
-                            selected: _weekdays.contains(day),
-                            onSelected: (selected) => setState(() {
-                              if (selected) {
-                                _weekdays.add(day);
-                              } else {
-                                _weekdays.remove(day);
-                              }
-                            }),
-                          ),
-                      ],
-                    ),
-                    if (widget.existing != null) ...[
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.history,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            AppStrings.routineCreatedOn(
-                              DateFormats.shortDate(
-                                DateOnly.fromDateTime(
-                                  widget.existing!.createdAt.toLocal(),
-                                ),
-                              ),
-                            ),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    if (_mode == RoutineMode.simple)
-                      _buildSimpleItems(theme)
-                    else
-                      _buildCompleteSections(theme),
-                    const SizedBox(height: 80),
-                  ],
+    );
+  }
+
+  Widget _buildWhen(ThemeData theme) {
+    return _EditorSection(
+      icon: Icons.event_repeat_outlined,
+      title: AppStrings.routineWhen,
+      subtitle: AppStrings.routineWhenHelp,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(AppStrings.routineDays, style: theme.textTheme.labelLarge),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ActionChip(
+                key: const Key('routine-days-weekdays'),
+                label: Text(AppStrings.routineDaysPresetWeekdays),
+                onPressed: () => _applyWeekdayPreset({1, 2, 3, 4, 5}),
+              ),
+              ActionChip(
+                key: const Key('routine-days-weekend'),
+                label: Text(AppStrings.routineDaysPresetWeekend),
+                onPressed: () => _applyWeekdayPreset({6, 7}),
+              ),
+              ActionChip(
+                key: const Key('routine-days-all'),
+                label: Text(AppStrings.routineDaysPresetAll),
+                onPressed: () => _applyWeekdayPreset({1, 2, 3, 4, 5, 6, 7}),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (var day = 1; day <= 7; day++)
+                FilterChip(
+                  key: Key('routine-day-$day'),
+                  label: Text(AppStrings.weekdayShort(day)),
+                  selected: _weekdays.contains(day),
+                  onSelected: (selected) => _toggleWeekday(day, selected),
+                ),
+            ],
+          ),
+          if (_daysError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _daysError!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-          );
-        },
+          if (widget.existing != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(
+                  Icons.history,
+                  size: 16,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    AppStrings.routineCreatedOn(
+                      DateFormats.shortDate(
+                        DateOnly.fromDateTime(
+                          widget.existing!.createdAt.toLocal(),
+                        ),
+                      ),
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrganization(ThemeData theme) {
+    return _EditorSection(
+      icon: Icons.view_agenda_outlined,
+      title: AppStrings.routineHow,
+      subtitle: AppStrings.routineHowHelp,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(AppStrings.routineMode, style: theme.textTheme.labelLarge),
+          const SizedBox(height: 6),
+          SegmentedButton<RoutineMode>(
+            key: const Key('routine-mode'),
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: RoutineMode.simple,
+                label: Text(AppStrings.routineSimple),
+              ),
+              ButtonSegment(
+                value: RoutineMode.complete,
+                label: Text(AppStrings.routineComplete),
+              ),
+            ],
+            selected: {_mode},
+            onSelectionChanged: widget.existing != null
+                ? null
+                : (selection) => setState(() => _mode = selection.first),
+          ),
+          if (widget.existing != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              AppStrings.routineModeLocked,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Text(
+            _mode == RoutineMode.simple
+                ? AppStrings.routineSimpleHelp
+                : AppStrings.routineCompleteHelp,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (_sectionsError != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              key: const Key('routine-sections-error'),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _sectionsError!,
+                style: TextStyle(color: theme.colorScheme.onErrorContainer),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (_mode == RoutineMode.simple)
+            _buildSimpleItems(theme)
+          else
+            _buildCompleteSections(theme),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReminders(ThemeData theme) {
+    final existing = widget.existing;
+    final current = existing == null
+        ? null
+        : AppScope.of(context).routines.routines
+              .where((routine) => routine.id == existing.id)
+              .firstOrNull;
+    final count = current?.reminders.length ?? existing?.reminders.length ?? 0;
+    return _EditorSection(
+      icon: Icons.notifications_none_outlined,
+      title: AppStrings.reminders,
+      subtitle: AppStrings.routineRemindersHelp,
+      child: existing == null
+          ? Text(
+              AppStrings.routineRemindersNew,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    count == 0
+                        ? AppStrings.noReminders
+                        : AppStrings.routineRemindersCount(count),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const Key('routine-manage-reminders'),
+                  onPressed: _saving ? null : _openReminders,
+                  icon: const Icon(Icons.notifications_active_outlined),
+                  label: Text(AppStrings.routineManageReminders),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Future<void> _openReminders() async {
+    final existing = widget.existing;
+    if (existing == null) return;
+    if (_hasChanges) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppStrings.routineRemindersUnsaved)),
+      );
+      return;
+    }
+    final current = AppScope.of(context).routines.routines
+        .where((routine) => routine.id == existing.id)
+        .firstOrNull;
+    if (current == null) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => RoutineRemindersPage(routine: current)),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Widget _buildActionBar(ThemeData theme) {
+    return Material(
+      elevation: 8,
+      color: theme.colorScheme.surfaceContainerLow,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1040),
+              child: Row(
+                children: [
+                  OutlinedButton(
+                    key: const Key('routine-cancel'),
+                    onPressed: _saving ? null : _requestExit,
+                    child: Text(AppStrings.cancel),
+                  ),
+                  const Spacer(),
+                  FilledButton.icon(
+                    key: const Key('routine-save'),
+                    onPressed: _saving ? null : _save,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                    label: Text(AppStrings.save),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -576,66 +890,91 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
             ),
           ],
         ),
-        ReorderableListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          buildDefaultDragHandles: false,
-          proxyDecorator: reorderProxyDecorator,
-          itemCount: _items.length,
-          onReorderItem: _reorderItems,
-          itemBuilder: (context, index) {
-            final item = _items[index];
-            return Padding(
-              key: ObjectKey(item),
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Card(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              key: Key('routine-item-title-$index'),
-                              controller: item.title,
-                              decoration: InputDecoration(
-                                labelText: AppStrings.routineItemTitle,
-                                border: const OutlineInputBorder(),
-                                isDense: true,
+        if (_items.isEmpty)
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.playlist_add_check,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      AppStrings.routineFirstActivity,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            proxyDecorator: reorderProxyDecorator,
+            itemCount: _items.length,
+            onReorderItem: _reorderItems,
+            itemBuilder: (context, index) {
+              final item = _items[index];
+              return Padding(
+                key: ObjectKey(item),
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                key: Key('routine-item-title-$index'),
+                                controller: item.title,
+                                decoration: InputDecoration(
+                                  labelText: AppStrings.routineItemTitle,
+                                  border: const OutlineInputBorder(),
+                                  isDense: true,
+                                ),
                               ),
                             ),
-                          ),
-                          ReorderHandle(
-                            key: Key('routine-item-handle-$index'),
-                            index: index,
-                          ),
-                          HoldToDeleteButton(
-                            key: Key('routine-item-delete-$index'),
-                            semanticLabel: AppStrings.holdToDelete,
-                            onDelete: () => _removeItem(index),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      TextField(
-                        key: Key('routine-item-details-$index'),
-                        controller: item.details,
-                        maxLines: 2,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.routineItemDescription,
-                          border: const OutlineInputBorder(),
-                          isDense: true,
+                            ReorderHandle(
+                              key: Key('routine-item-handle-$index'),
+                              index: index,
+                            ),
+                            HoldToDeleteButton(
+                              key: Key('routine-item-delete-$index'),
+                              semanticLabel: AppStrings.holdToDelete,
+                              onDelete: () => _removeItem(index),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        TextField(
+                          key: Key('routine-item-details-$index'),
+                          controller: item.details,
+                          maxLines: 2,
+                          decoration: InputDecoration(
+                            labelText: AppStrings.routineItemDescription,
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
-        ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -648,7 +987,7 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
           children: [
             Expanded(
               child: Text(
-                AppStrings.routineComplete,
+                AppStrings.routinePeriods,
                 style: theme.textTheme.titleSmall,
               ),
             ),
@@ -665,11 +1004,22 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
             margin: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(
-                AppStrings.routineNoItems,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.view_agenda_outlined,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      AppStrings.routineFirstPeriod,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           )
@@ -708,14 +1058,17 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
           children: [
             Row(
               children: [
+                Icon(
+                  Icons.schedule_outlined,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: TextField(
-                    key: Key('routine-section-title-$index'),
-                    controller: section.title,
-                    decoration: InputDecoration(
-                      labelText: AppStrings.routineSectionTitle,
-                      border: const OutlineInputBorder(),
-                      isDense: true,
+                  child: Text(
+                    AppStrings.routinePeriodNumber(index + 1),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -726,6 +1079,15 @@ class _RoutineEditorPageState extends State<RoutineEditorPage> {
                   onDelete: () => _removeSection(index),
                 ),
               ],
+            ),
+            TextField(
+              key: Key('routine-section-title-$index'),
+              controller: section.title,
+              decoration: InputDecoration(
+                labelText: AppStrings.routineSectionTitle,
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
             ),
             const SizedBox(height: 10),
             Row(
@@ -1029,5 +1391,55 @@ final class _IntervalDraft {
   void dispose() {
     title.dispose();
     details.dispose();
+  }
+}
+
+/// Bloco visual de uma área do formulário de rotina.
+class _EditorSection extends StatelessWidget {
+  const _EditorSection({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: theme.colorScheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const Divider(height: 24),
+            child,
+          ],
+        ),
+      ),
+    );
   }
 }

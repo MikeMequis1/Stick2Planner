@@ -41,7 +41,10 @@ class _RoutineDashboardPageState extends State<RoutineDashboardPage> {
       body: ListenableBuilder(
         listenable: routines,
         builder: (context, _) {
-          final entries = _targetEntries(routines.routines);
+          final entries = _targetEntries(
+            routines.routines,
+            routines.executions,
+          );
           final selected = entries
               .where((entry) => entry.key == _targetKey)
               .firstOrNull;
@@ -115,31 +118,55 @@ class _RoutineDashboardPageState extends State<RoutineDashboardPage> {
     );
   }
 
-  List<_TargetEntry> _targetEntries(List<Routine> routines) => [
-    for (final routine in routines) ...[
-      _TargetEntry(
-        key: 'routine:${routine.id}',
-        label: routine.name,
-        routineId: routine.id,
-      ),
-      for (final item in routine.items)
+  List<_TargetEntry> _targetEntries(
+    List<Routine> routines,
+    List<RoutineExecution> executions,
+  ) {
+    final known = {for (final routine in routines) routine.id};
+    final preserved = <String>{};
+    final entries = <_TargetEntry>[
+      for (final routine in routines) ...[
         _TargetEntry(
-          key: 'item:${item.id}',
-          label: '${routine.name} · ${item.title}',
+          key: 'routine:${routine.id}',
+          label: routine.name,
           routineId: routine.id,
-          itemId: item.id,
         ),
-      for (final section in routine.sections)
-        for (final interval in section.intervals)
-          if (interval.hasTask)
-            _TargetEntry(
-              key: 'interval:${interval.id}',
-              label: '${routine.name} · ${section.title} · ${interval.title}',
-              routineId: routine.id,
-              intervalId: interval.id,
-            ),
-    ],
-  ];
+        for (final item in routine.items)
+          _TargetEntry(
+            key: 'item:${item.id}',
+            label: '${routine.name} · ${item.title}',
+            routineId: routine.id,
+            itemId: item.id,
+          ),
+        for (final section in routine.sections)
+          for (final interval in section.intervals)
+            if (interval.hasTask)
+              _TargetEntry(
+                key: 'interval:${interval.id}',
+                label: '${routine.name} · ${section.title} · ${interval.title}',
+                routineId: routine.id,
+                intervalId: interval.id,
+              ),
+      ],
+    ];
+    for (final execution in executions) {
+      if (known.contains(execution.routineId) ||
+          !preserved.add(execution.routineId)) {
+        continue;
+      }
+      final name = execution.routineName;
+      entries.add(
+        _TargetEntry(
+          key: 'routine:${execution.routineId}',
+          label: name == null
+              ? AppStrings.routineHistoryRoutineRemoved
+              : '$name · ${AppStrings.routineHistoryRoutineRemoved}',
+          routineId: execution.routineId,
+        ),
+      );
+    }
+    return entries;
+  }
 
   List<RoutineExecution> _filteredExecutions(
     List<RoutineExecution> executions,
@@ -279,13 +306,35 @@ class _RoutineDashboardPageState extends State<RoutineDashboardPage> {
   ) {
     final counts = <String, int>{};
     for (final execution in filtered) {
-      final key =
-          execution.intervalId ?? execution.itemId ?? execution.routineId;
+      final key = execution.intervalId != null
+          ? 'interval:${execution.intervalId}'
+          : execution.itemId != null
+          ? 'item:${execution.itemId}'
+          : 'routine:${execution.routineId}';
       counts.update(key, (value) => value + 1, ifAbsent: () => 1);
     }
     final labels = {
-      for (final entry in _targetEntries(routines)) entry.key: entry.label,
+      for (final entry in _targetEntries(routines, filtered))
+        entry.key: entry.label,
     };
+    for (final execution in filtered) {
+      final routineName =
+          execution.routineName ?? AppStrings.routineHistoryRoutineRemoved;
+      labels.putIfAbsent('routine:${execution.routineId}', () => routineName);
+      final key = execution.intervalId != null
+          ? 'interval:${execution.intervalId}'
+          : execution.itemId != null
+          ? 'item:${execution.itemId}'
+          : null;
+      if (key != null) {
+        labels.putIfAbsent(
+          key,
+          () => execution.targetTitle == null
+              ? routineName
+              : '$routineName · ${execution.targetTitle}',
+        );
+      }
+    }
     final entries = counts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     if (entries.isEmpty) {
@@ -315,14 +364,7 @@ class _RoutineDashboardPageState extends State<RoutineDashboardPage> {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.check_circle_outline, size: 18),
                 title: Text(
-                  labels.entries
-                          .where(
-                            (candidate) =>
-                                candidate.key.endsWith(':${entry.key}'),
-                          )
-                          .firstOrNull
-                          ?.value ??
-                      entry.key,
+                  labels[entry.key] ?? AppStrings.routineHistoryRoutineRemoved,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

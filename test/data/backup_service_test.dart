@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stick2planner/core/canonical_json.dart';
 import 'package:stick2planner/core/date_only.dart';
 import 'package:stick2planner/data/backup/backup_document.dart';
 import 'package:stick2planner/data/backup/backup_service.dart';
@@ -160,6 +162,181 @@ void main() {
     },
   );
 
+  test(
+    'exporta apenas tombstones pendentes, não atualizações comuns',
+    () async {
+      final db = openDb();
+      await seed(db);
+      final dir = await tempDir();
+      final document = await serviceFor(db, dir).buildExport();
+
+      expect(document.formatVersion, 2);
+      expect(document.pendingTombstones, hasLength(1));
+      final tombstone = document.pendingTombstones.single;
+      expect(tombstone.entity, 'postIt');
+      expect(tombstone.entityId, 'p2');
+      expect(tombstone.changeId, isNotEmpty);
+      expect(tombstone.payload['deletedAt'], isNotNull);
+      expect(tombstone.baseRev, 0);
+    },
+  );
+
+  test('backup v1 sem pendingTombstones continua importável', () async {
+    final source = openDb();
+    await seed(source);
+    final dir = await tempDir();
+    final root = jsonDecode(
+      await serviceFor(source, dir).exportToJson(),
+    ) as Map<String, Object?>;
+    root.remove('formatVersion');
+    final data = Map<String, Object?>.from(root['data'] as Map);
+    data.remove('pendingTombstones');
+    root['data'] = data;
+    root['checksum'] = 'sha256:${canonicalSha256(data)}';
+
+    final target = openDb();
+    await serviceFor(target, dir).importJson(jsonEncode(root));
+
+    final postIts = await DriftPostItRepository(target)
+        .loadAll(includeDeleted: true);
+    expect(postIts.map((postIt) => postIt.id), containsAll(['p1', 'p2']));
+    expect(await target.select(target.syncOutbox).get(), isEmpty);
+  });
+
+  test('tombstone inválido não altera o banco', () async {
+    final source = openDb();
+    await seed(source);
+    final dir = await tempDir();
+    final root = jsonDecode(
+      await serviceFor(source, dir).exportToJson(),
+    ) as Map<String, Object?>;
+    final data = Map<String, Object?>.from(root['data'] as Map);
+    final tombstones = List<Object?>.from(data['pendingTombstones'] as List);
+    final tombstone = Map<String, Object?>.from(tombstones.single as Map)
+      ..['changeId'] = '';
+    tombstones[0] = tombstone;
+    data['pendingTombstones'] = tombstones;
+    root['data'] = data;
+    root['checksum'] = 'sha256:${canonicalSha256(data)}';
+
+    final target = openDb();
+    await DriftPostItRepository(target).save(
+      PostIt(
+        id: 'mantida',
+        title: 'Mantida',
+        type: PostItType.task,
+        status: PostItStatus.active,
+        createdAt: exportedAt,
+        updatedAt: exportedAt,
+      ),
+    );
+    await expectLater(
+      () => serviceFor(target, dir).importJson(jsonEncode(root)),
+      throwsA(
+        isA<BackupException>().having(
+          (error) => error.code,
+          'code',
+          BackupErrorCode.invalidData,
+        ),
+      ),
+    );
+    expect((await DriftPostItRepository(target).loadAll()).map((p) => p.id), [
+      'mantida',
+    ]);
+  });
+
+  test('tombstones com campos obrigatórios inválidos são recusados', () async {
+    final source = openDb();
+    await seed(source);
+    final dir = await tempDir();
+    final original = jsonDecode(
+      await serviceFor(source, dir).exportToJson(),
+    ) as Map<String, Object?>;
+
+    Map<String, Object?> mutate(void Function(Map<String, Object?>) change) {
+      final root = jsonDecode(jsonEncode(original)) as Map<String, Object?>;
+      final data = Map<String, Object?>.from(root['data'] as Map);
+      final tombstones = List<Object?>.from(data['pendingTombstones'] as List);
+      final tombstone = Map<String, Object?>.from(tombstones.single as Map);
+      change(tombstone);
+      tombstones[0] = tombstone;
+      data['pendingTombstones'] = tombstones;
+      root['data'] = data;
+      root['checksum'] = 'sha256:${canonicalSha256(data)}';
+      return root;
+    }
+
+    final invalid = [
+      mutate((row) => row['entityId'] = ''),
+      mutate((row) => row['changeId'] = ''),
+      mutate((row) => (row['payload'] as Map).remove('deletedAt')),
+      mutate((row) => (row['payload'] as Map)['id'] = 'outro'),
+      mutate((row) => row['entity'] = 'history'),
+    ];
+
+    for (final root in invalid) {
+      expect(
+        () => BackupDocument.parse(jsonEncode(root)),
+        throwsA(
+          isA<BackupException>().having(
+            (error) => error.code,
+            'code',
+            BackupErrorCode.invalidData,
+          ),
+        ),
+      );
+    }
+  });
+
+  test('backup com o mesmo tombstone não duplica a operação', () async {
+    final source = openDb();
+    await seed(source);
+    final dir = await tempDir();
+    final raw = await serviceFor(source, dir).exportToJson();
+    final firstDocument = BackupDocument.parse(raw);
+    final original = firstDocument.pendingTombstones.single;
+
+    final target = openDb();
+    final service = serviceFor(target, dir);
+    await service.importJson(raw);
+    await service.importJson(raw);
+
+    final pending = await target.select(target.syncOutbox).get();
+    expect(pending, hasLength(1));
+    expect(pending.single.changeId, original.changeId);
+    expect(pending.single.entityId, original.entityId);
+  });
+
+  test('tombstone local mais recente prevalece sobre o arquivo', () async {
+    final source = openDb();
+    await seed(source);
+    final dir = await tempDir();
+    final raw = await serviceFor(source, dir).exportToJson();
+
+    final target = openDb();
+    final service = serviceFor(target, dir);
+    await service.importJson(raw);
+    final row = (await target.select(target.syncOutbox).get()).single;
+    await (target.update(target.syncOutbox)..where(
+          (table) =>
+              table.entity.equals(row.entity) &
+              table.entityId.equals(row.entityId),
+        ))
+        .write(
+          SyncOutboxCompanion(
+            baseRev: const Value(5),
+            changeId: const Value('tombstone-local-mais-novo'),
+            updatedAt: Value(row.updatedAt + 60000),
+          ),
+        );
+
+    await service.importJson(raw);
+
+    final pending = (await target.select(target.syncOutbox).get()).single;
+    expect(pending.baseRev, 5);
+    expect(pending.changeId, 'tombstone-local-mais-novo');
+  });
+
   test('exporta e restaura rotinas simples e completas', () async {
     final source = openDb();
     await seed(source);
@@ -243,6 +420,8 @@ void main() {
       RoutineExecution(
         id: 'exec1',
         routineId: 'r-complete',
+        routineName: 'Completa',
+        targetTitle: 'Manhã — Estudar',
         intervalId: 'rv1',
         reminderId: 'rr1',
         date: DateOnly(2026, 11, 4),
@@ -258,7 +437,8 @@ void main() {
     expect(document.counts.routines, 2);
 
     final target = openDb();
-    await serviceFor(target, dir).importJson(raw);
+    final imported = await serviceFor(target, dir).importJson(raw);
+    expect(imported.preservedTombstones, document.pendingTombstones.length);
     final restored = await DriftRoutineRepository(target).loadAll();
     expect(restored, hasLength(2));
 
@@ -283,12 +463,79 @@ void main() {
     final executions = await DriftRoutineRepository(target).loadExecutions();
     expect(executions.single.origin, RoutineExecutionOrigin.notification);
     expect(executions.single.dedupeKey, contains('rr1'));
-    expect(await serviceFor(target, dir).exportToJson(), raw);
+    expect(executions.single.routineName, 'Completa');
+    expect(executions.single.targetTitle, 'Manhã — Estudar');
+  });
+
+  test('importação preserva tombstones pendentes após reiniciar', () async {
+    final directory = await tempDir();
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}planner.sqlite',
+    );
+    var db = AppDatabase(NativeDatabase(file));
+    final repository = DriftRoutineRepository(db);
+    await repository.save(
+      Routine(
+        id: 'r1',
+        name: 'Hidratação',
+        weekdays: const {3},
+        items: const [
+          RoutineItem(
+            id: 'water',
+            routineId: 'r1',
+            title: 'Beber água',
+            position: 0,
+          ),
+        ],
+        createdAt: exportedAt,
+        updatedAt: exportedAt,
+      ),
+    );
+    await repository.recordExecution(
+      RoutineExecution(
+        id: 'exec-1',
+        routineId: 'r1',
+        itemId: 'water',
+        date: DateOnly(2026, 11, 4),
+        executedAt: exportedAt,
+        origin: RoutineExecutionOrigin.app,
+        dedupeKey: 'item|water|2026-11-04|manual',
+      ),
+    );
+    final backup = await serviceFor(db, directory).exportToJson();
+    await repository.delete('r1', keepHistory: false);
+    final before = {
+      for (final row in await db.select(db.syncOutbox).get())
+        '${row.entity}/${row.entityId}': row.changeId,
+    };
+    expect(before, hasLength(2));
+
+    final result = await serviceFor(db, directory).importJson(backup);
+    expect(result.preservedTombstones, 2);
+    expect(await repository.loadAll(), isEmpty);
+    expect(await repository.loadExecutions(), isEmpty);
+
+    final after = await db.select(db.syncOutbox).get();
+    expect(after, hasLength(2));
+    for (final row in after) {
+      expect(before['${row.entity}/${row.entityId}'], row.changeId);
+      expect(row.payload, contains('deletedAt'));
+    }
+    await db.close();
+
+    db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(await db.select(db.syncOutbox).get(), hasLength(2));
+    expect(await DriftRoutineRepository(db).loadAll(), isEmpty);
+    expect(await DriftRoutineRepository(db).loadExecutions(), isEmpty);
   });
 
   test('ida e volta reconstrói o mesmo estado', () async {
     final source = openDb();
     await seed(source);
+    // Simula tombstones já confirmados: o round-trip de dados não deve
+    // reaplicar exclusões pendentes.
+    await source.delete(source.syncOutbox).go();
     final dir = await tempDir();
     final sourceJson = await serviceFor(source, dir).exportToJson();
 
@@ -335,7 +582,7 @@ void main() {
     final service = serviceFor(db, dir);
     final root = jsonDecode(await service.exportToJson()) as Map;
 
-    root['formatVersion'] = 2;
+    root['formatVersion'] = 3;
     expect(
       () => BackupDocument.parse(jsonEncode(root)),
       throwsA(
@@ -348,7 +595,7 @@ void main() {
     );
 
     root['formatVersion'] = 1;
-    root['schemaVersion'] = 14;
+    root['schemaVersion'] = 15;
     expect(
       () => BackupDocument.parse(jsonEncode(root)),
       throwsA(
@@ -428,7 +675,9 @@ void main() {
 
     await serviceFor(target, dir).importJson(json);
 
-    expect(await target.select(target.syncOutbox).get(), isEmpty);
+    final pending = await target.select(target.syncOutbox).get();
+    expect(pending, hasLength(1));
+    expect(pending.single.entityId, 'p2');
     expect(await target.select(target.syncRowStates).get(), isEmpty);
     expect(await target.select(target.syncBases).get(), isEmpty);
     expect(await state.cursor(), 0);
